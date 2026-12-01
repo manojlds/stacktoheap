@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">An Agent Inside MCP: Is A2A Still Needed?</title>
+  <desc id="desc">One durable agent in the middle, with two doors. On the left, an MCP door turns a tools/call into a task, with tasks/get, tasks/update and events/stream. On the right, an A2A door with an Agent Card, SendStreamingMessage, artifact chunks and push. A question bubble above the agent reads "publish as-is?".</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#121c2f"/><stop offset=".6" stop-color="#121c2e"/><stop offset="1" stop-color="#11303a"/>
+    </linearGradient>
+    <radialGradient id="glowT" cx="50%" cy="50%" r="50%"><stop stop-color="#7fe0c0" stop-opacity=".18"/><stop offset="1" stop-color="#7fe0c0" stop-opacity="0"/></radialGradient>
+    <radialGradient id="glowP" cx="50%" cy="50%" r="50%"><stop stop-color="#c9a2f2" stop-opacity=".18"/><stop offset="1" stop-color="#c9a2f2" stop-opacity="0"/></radialGradient>
+    <radialGradient id="glowA" cx="50%" cy="50%" r="50%"><stop stop-color="#f7c56b" stop-opacity=".32"/><stop offset="1" stop-color="#f7c56b" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+
+  <g font-family="DejaVu Sans, Inter, ui-sans-serif, system-ui, sans-serif">
+    <text x="62" y="54" fill="#9fb0c6" font-size="13" font-weight="700" letter-spacing="3.2">THE YEAR OF MCP · 2027</text>
+    <text x="60" y="108" fill="#f6efe2" font-size="44" font-weight="800">An Agent Inside MCP: <tspan fill="#f7c56b">Is A2A Still Needed?</tspan></text>
+    <text x="62" y="150" fill="#c0cddd" font-size="21">One durable agent, two protocols, the same scenarios run against both.</text>
+  </g>
+
+  <ellipse cx="600" cy="560" rx="560" ry="44" fill="#0d1626" opacity=".85"/>
+
+  <!-- MCP door -->
+  <circle cx="230" cy="390" r="200" fill="url(#glowT)"/>
+  <rect x="80" y="240" width="300" height="290" rx="16" fill="#16233a" stroke="#7fe0c0" stroke-width="2.5"/>
+  <g font-family="DejaVu Sans Mono, ui-monospace, monospace" font-size="14" font-weight="700">
+    <rect x="100" y="262" width="260" height="44" rx="10" fill="#12303a" stroke="#7fe0c0" stroke-width="2"/>
+    <text x="118" y="290" fill="#e8fbf4">tools/call run_agent</text>
+    <text x="230" y="330" fill="#7fbfa9" font-size="12" text-anchor="middle">resultType: "task"</text>
+    <rect x="100" y="344" width="260" height="38" rx="10" fill="#1c2940" stroke="#4a5a76" stroke-width="2"/>
+    <text x="118" y="368" fill="#a9b6cc" font-weight="400">tasks/get</text>
+    <rect x="100" y="392" width="260" height="38" rx="10" fill="#1c2940" stroke="#4a5a76" stroke-width="2"/>
+    <text x="118" y="416" fill="#a9b6cc" font-weight="400">tasks/update · elicitation</text>
+    <rect x="100" y="440" width="260" height="38" rx="10" fill="#1c2940" stroke="#4a5a76" stroke-width="2"/>
+    <text x="118" y="464" fill="#a9b6cc" font-weight="400">events/stream</text>
+    <text x="118" y="508" fill="#5f6f89" font-size="12" font-weight="400">2026-07-28 · stateless</text>
+  </g>
+  <text x="230" y="590" fill="#7fe0c0" font-family="DejaVu Sans, Inter, sans-serif" font-size="13" font-weight="700" letter-spacing="3" text-anchor="middle">MCP</text>
+
+  <!-- A2A door -->
+  <circle cx="970" cy="390" r="200" fill="url(#glowP)"/>
+  <rect x="820" y="240" width="300" height="290" rx="16" fill="#16233a" stroke="#c9a2f2" stroke-width="2.5"/>
+  <g font-family="DejaVu Sans Mono, ui-monospace, monospace" font-size="14" font-weight="700">
+    <rect x="840" y="262" width="260" height="44" rx="10" fill="#2a2140" stroke="#c9a2f2" stroke-width="2"/>
+    <text x="858" y="290" fill="#f1e6fb">agent-card.json</text>
+    <rect x="840" y="320" width="260" height="38" rx="10" fill="#1c2940" stroke="#4a5a76" stroke-width="2"/>
+    <text x="858" y="344" fill="#a9b6cc" font-weight="400">SendStreamingMessage</text>
+    <rect x="840" y="368" width="260" height="38" rx="10" fill="#1c2940" stroke="#4a5a76" stroke-width="2"/>
+    <text x="858" y="392" fill="#a9b6cc" font-weight="400">artifactUpdate append</text>
+    <rect x="840" y="416" width="260" height="38" rx="10" fill="#1c2940" stroke="#4a5a76" stroke-width="2"/>
+    <text x="858" y="440" fill="#a9b6cc" font-weight="400">INPUT_REQUIRED</text>
+    <rect x="840" y="464" width="260" height="38" rx="10" fill="#1c2940" stroke="#4a5a76" stroke-width="2"/>
+    <text x="858" y="488" fill="#a9b6cc" font-weight="400">push webhook</text>
+  </g>
+  <text x="970" y="590" fill="#c9a2f2" font-family="DejaVu Sans, Inter, sans-serif" font-size="13" font-weight="700" letter-spacing="3" text-anchor="middle">A2A</text>
+
+  <!-- The agent -->
+  <circle cx="600" cy="400" r="120" fill="url(#glowA)"/>
+  <rect x="510" y="345" width="180" height="130" rx="22" fill="#2b2412" stroke="#f7c56b" stroke-width="3"/>
+  <g fill="#f7c56b"><circle cx="565" cy="395" r="9"/><circle cx="635" cy="395" r="9"/></g>
+  <path d="M565 430q35 18 70 0" fill="none" stroke="#f7c56b" stroke-width="4" stroke-linecap="round"/>
+  <path d="M600 345v-22" stroke="#f7c56b" stroke-width="4" stroke-linecap="round"/><circle cx="600" cy="316" r="7" fill="#f7c56b"/>
+  <text x="600" y="502" fill="#ffe2a8" font-family="DejaVu Sans Mono, ui-monospace, monospace" font-size="13" font-weight="700" text-anchor="middle">pi-durable agent</text>
+
+  <!-- question bubble -->
+  <rect x="520" y="236" width="160" height="40" rx="20" fill="#3a2e14" stroke="#f7c56b" stroke-width="1.5"/>
+  <text x="600" y="261" fill="#ffe2a8" font-family="DejaVu Sans, Inter, sans-serif" font-size="14" font-weight="700" text-anchor="middle">publish as-is?</text>
+
+  <!-- links -->
+  <path d="M384 405H504" stroke="#7fe0c0" stroke-width="3.5" stroke-dasharray="3 10" stroke-linecap="round"/>
+  <path d="M696 405H816" stroke="#c9a2f2" stroke-width="3.5" stroke-dasharray="3 10" stroke-linecap="round"/>
+</svg>

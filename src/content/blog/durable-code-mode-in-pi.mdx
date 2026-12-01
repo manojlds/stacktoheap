@@ -9,8 +9,10 @@ hero_image: /images/durable-code-mode-hero.png
 comments: true
 draft: false
 series:
-  name: "Exploring Pi"
-  part: 3
+  - name: "Exploring Pi"
+    part: 3
+  - name: "The year of MCP - 2027"
+    part: 1
 ---
 
 Most agent harnesses run tools the same way. The model asks for one or more calls, the harness runs them, and every result is written into the context before the model takes its next turn. Parallel calls shorten that loop when the calls are independent. They do not help when the next call depends on what the last one returned.

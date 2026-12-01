@@ -32,18 +32,16 @@ const { post } = Astro.props;
 const { Content } = await render(post);
 const { title, excerpt, date, reading_time, categories, tags, hero_image, series } = post.data;
 
-let seriesParts: { part: number; title: string; url: string }[] = [];
-if (series) {
-  const allPosts = await getCollection('blog', ({ data }) => !data.draft);
-  seriesParts = allPosts
-    .filter((p) => p.data.series?.name === series.name)
-    .sort((a, b) => a.data.series!.part - b.data.series!.part)
-    .map((p) => ({
-      part: p.data.series!.part,
-      title: p.data.title,
-      url: postUrl(p),
-    }));
-}
+const allPosts = series.length > 0 ? await getCollection('blog', (p) => !p.data.draft || p.id === post.id) : [];
+const seriesNavs = series.map((own) => ({
+  name: own.name,
+  part: own.part,
+  parts: allPosts
+    .flatMap((p) => p.data.series
+      .filter((s) => s.name === own.name)
+      .map((s) => ({ part: s.part, title: p.data.title, url: postUrl(p) })))
+    .sort((a, b) => a.part - b.part),
+}));
 ---
 
 <BlogPost
@@ -56,8 +54,8 @@ if (series) {
   hero_image={hero_image}
   id={post.id}
 >
-  {series && seriesParts.length > 1 && (
-    <SeriesNav name={series.name} currentPart={series.part} parts={seriesParts} />
-  )}
+  {seriesNavs.filter((n) => n.parts.length > 1).map((n) => (
+    <SeriesNav name={n.name} currentPart={n.part} parts={n.parts} />
+  ))}
   <Content />
 </BlogPost>
