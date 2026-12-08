@@ -2,7 +2,7 @@
 title: "Prompt Caching, Part 1: Inside the KV Cache"
 excerpt: "Every turn, an agent sends the whole conversation again, and that repeated input is most of its bill. To see what a prompt cache actually keeps, I followed one prompt through a small real model: what it computes, how big the cache gets, and why changing one token breaks everything after it."
 date: 2026-12-08
-reading_time: 11 mins
+reading_time: 14 mins
 categories: [ai, developer-tools]
 tags: [prompt-caching, kv-cache, llm, agents]
 hero_image: /images/prompt-caching-deep-dive-hero.png
@@ -167,8 +167,49 @@ So you can't keep the cache for the part after a change, even when the text ther
 
 Only 3 of the 90 tokens could be reused: the `<|im_start|>`, `system` and newline before the timestamp. The words are the same, but each one now sits at a different position (the model encodes position into the keys) and has attended to the timestamp. Everything from the timestamp on had to be computed again. This is the most common way people break their own cache: a date, a request ID or a random order at the top of the prompt.
 
+# Where the cache lives
+
+A provider that caches your prompt is keeping these tensors for you, somewhere, until you come back. That is why entries expire after minutes, and why keeping one longer costs more.
+
+The serving engine stores this cache by prefix: two requests that start with the same tokens share it, and the least recently used entries are dropped when memory runs out. ([vLLM](https://docs.vllm.ai/en/latest/design/prefix_caching.html) and [SGLang](https://www.lmsys.org/blog/2024-01-17-sglang) describe how they do it.)
+
+## Where 48 gigabytes go
+
+If a 100k-token prompt can need 48 GB, how does anyone keep caches for millions of users? In three ways.
+
+**They make it smaller.** Production models store far less per token than the plain shapes worked out above, and much of a modern model's design goes into that. DeepSeek's models keep one small compressed vector per token in place of full keys and values, some layers only look at the last few thousand tokens, and the numbers can be stored at lower precision. Making the cache cheap to keep is now a design goal in its own right.
+
+**They spread it out.** A large model already runs across a server of about eight GPUs, with around a terabyte of GPU memory between them. Its cache is split across the same GPUs.
+
+**They move it down a ladder.** Only the requests running right now need their cache in GPU memory. When a request finishes, its cache can move to a cheaper tier instead of being thrown away, and be copied back up when the same prefix returns:
+
+```
+GPU memory     fastest, smallest: the requests running now
+CPU memory     several times larger, quick to copy back
+local SSD      terabytes, slower
+shared storage a pool many servers can read
+```
+
+For a long prefix, copying the cache back is usually far cheaper than running prefill again. Open-source engines do this, with LMCache for vLLM, SGLang's HiCache and Moonshot's [Mooncake](https://github.com/kvcache-ai/Mooncake), and the providers say they do too. OpenAI's docs say that with 24-hour retention, the cache can be kept as encrypted state in "GPU-local storage". Google's say Gemini 4 can move a prefix evicted from memory to encrypted SSD "for up to 12 hours".
+
+DeepSeek has published the most. In 2025, its [V3/R1 inference overview](https://github.com/deepseek-ai/open-infra-index/blob/main/202502OpenSourceWeek/day_6_one_more_thing_deepseekV3R1_inference_system_overview.md) reported that in one day, 342 billion of 608 billion input tokens (56.3%) "hit the on-disk KV cache". In 2026 it open-sourced its inference engine, [DeepInfer](https://github.com/deepseek-ai/DeepInfer), and its [deployment Q&A](https://github.com/deepseek-ai/DeepInfer/blob/main/doc/inference_deployment_qa.md) describes the cache in detail:
+
+- It lives on "a dedicated 3FS storage cluster, not in local host memory": separate machines from the ones running the model, on [3FS](https://github.com/deepseek-ai/3FS), DeepSeek's own distributed file system.
+- That cluster has "roughly 100 PiB of SSD storage for the KV cache".
+- Entries are kept 3 days for agent traffic and 7 days for chat. Cutting chat to about 3 days would cost "0.5%–1% of KV cache hit rate".
+- Nothing expires on a timer inside the store: a worker on each storage node evicts the least recently used entries.
+
+The cache system itself is not in the open-source release, but the design is public. It is the far end of the same trade: at that scale, reading a prefix back from SSD over the network is cheaper than computing it again.
+
+That gives you the shape of every provider's offer:
+
+- **It is keyed on exact tokens, from the start.** Anthropic's docs say hits need "100 percent identical prompt segments".
+- **It lives on particular machines.** Your request has to reach a machine that holds your prefix, so providers route by a hash of the prompt's start, and sometimes by a key you give them.
+- **It doesn't last, or it costs more to keep.** In GPU memory an entry lasts minutes. Longer lifetimes mean a slower, larger tier, which is likely why longer lifetimes charge more to write. (That reason is my inference; providers don't explain their prices.)
+- **There is a minimum size.** Below a few hundred tokens it isn't worth the bookkeeping.
+
 # What it adds up to
 
 A KV cache is the keys and values every layer computed for every token of your prompt. Reusing it gives the same answer, it is large (22.5 KiB a token even for a tiny model, gigabytes for a long agent conversation on a real one), and it is only valid up to the first token that changes. Every rule about prompt caching comes from those three facts.
 
-The next part follows the cache from one GPU to a provider: where those gigabytes are kept, how Anthropic lets you place cache markers, and what Claude Code actually sends, recorded through a proxy and taken apart block by block.
+Providers keep that cache by exact prefix, shrink it through model design, and move it down to cheaper memory and disk when it is not in use. That is why entries expire, and why keeping one longer costs more.
