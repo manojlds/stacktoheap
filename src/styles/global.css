@@ -610,3 +610,18 @@ body.media-lightbox-open {
   border-radius: 0.5rem;
   padding: 0.75rem;
 }
+
+/* Highlighted code lines: ```lang {2-4} (transformerMetaHighlight in astro.config.mjs). */
+.astro-code .line.highlighted {
+  display: inline-block;
+  width: 100%;
+  background-color: rgb(14 124 134 / 0.12);
+  box-shadow: inset 3px 0 0 rgb(14 124 134 / 0.8);
+}
+.dark .astro-code span.line.highlighted {
+  background-color: rgb(94 194 202 / 0.16) !important;
+  box-shadow: inset 3px 0 0 rgb(94 194 202 / 0.85);
+}
+.dark .astro-code span.line.highlighted span {
+  background-color: transparent !important;
+}

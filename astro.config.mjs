@@ -3,6 +3,7 @@ import mdx from '@astrojs/mdx';
 import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
 import { satteri } from '@astrojs/markdown-satteri';
+import { transformerMetaHighlight } from '@shikijs/transformers';
 import { peleDiagrams } from './src/plugins/pele-diagrams.ts';
 import { localEditor } from './src/integrations/local-editor/index.ts';
 
@@ -31,6 +32,8 @@ export default defineConfig({
         dark: 'github-dark',
       },
       wrap: true,
+      // ```lang {2-4} highlights those lines (class "highlighted" on each, styled in global.css).
+      transformers: [transformerMetaHighlight()],
     },
   },
 });
