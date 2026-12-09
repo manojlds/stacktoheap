@@ -625,3 +625,22 @@ body.media-lightbox-open {
 .dark .astro-code span.line.highlighted span {
   background-color: transparent !important;
 }
+
+/* A collapsed aside in a post: <details><summary>…</summary> … </details> */
+.prose details {
+  border: 1px solid #e5e7eb;
+  border-radius: 0.75rem;
+  background: #f9fafb;
+  padding: 0.75rem 1.25rem;
+  margin: 1.5em 0;
+}
+.prose details > summary {
+  cursor: pointer;
+}
+.prose details[open] > summary {
+  margin-bottom: 0.75rem;
+}
+.dark .prose details {
+  border-color: #374151;
+  background: #111827;
+}

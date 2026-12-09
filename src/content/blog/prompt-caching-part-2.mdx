@@ -189,7 +189,11 @@ Every breakpoint in the conversation uses `"ttl": "1h"`. A person can easily tak
 
 # Turn by turn
 
-The model answered the first request by calling `Read` on `stats.py`. Claude Code ran the tool and sent the second request: the whole first request again, then the model's `tool_use`, then a user message with the `tool_result`. The breakpoint on the last block moved with it:
+The model answered the first request by calling `Read` on `stats.py`. Claude Code ran the tool and sent the second request: the whole first request again, then the model's `tool_use`, then a user message with the `tool_result`.
+
+The model's reply also starts with a `thinking` block, and its text is empty. Anthropic doesn't show the raw thinking; it returns it encrypted, in the block's `signature` field. Claude Code sends the block back unchanged in every later request, and `context_management` with `keep: "all"` in the request tells the API to keep every one. Those blocks are part of the prefix and are cached like the rest. They also can't change: Anthropic rejects a modified thinking block, and dropping one changes the prefix from that point on.
+
+The breakpoint on the last block moved with the new request:
 
 <img src="/images/prompt-caching-markers.png" width="1400" alt="Four requests, with the breakpoints Claude Code places. Two fixed breakpoints sit on the system prompt, after system[1] and system[2], in every request. Request 1 sends tools, system and your first prompt, with a third breakpoint on its last block, and writes everything. Request 2 adds the model's Read call and the tool result, with breakpoints on both, four in all; Anthropic walks back from the last one to request 1's entry, reads it, and writes only the two new blocks. Request 3 adds the model's answer and your next prompt, again with a breakpoint on each, reads request 2's entry and writes those two. A new session with a different first prompt can't use the conversation's entries; it reads only the tools and system prompt through the fixed breakpoints and writes its own prompt." style="display:block;margin:0 auto;border-radius:12px;" />
 

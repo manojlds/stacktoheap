@@ -10,7 +10,7 @@
     <text x="62" y="54" fill="#9fb0c6" font-size="13" font-weight="700" letter-spacing="3.2">A PROMPT CACHING DEEP DIVE</text>
     <text x="60" y="108" fill="#f6efe2" font-size="46" font-weight="800">Prompt Caching, <tspan fill="#f7c56b">From the KV Cache</tspan></text>
     <text x="60" y="162" fill="#f6efe2" font-size="46" font-weight="800">to Your Harness</text>
-    <text x="62" y="206" fill="#c0cddd" font-size="21">Claude Code, Codex, pi, OpenCode and LiteLLM on the wire.</text>
+    <text x="62" y="206" fill="#c0cddd" font-size="21">What the KV cache stores, why it needs an exact prefix, and how a request reuses it.</text>
   </g>
   <ellipse cx="420" cy="380" rx="420" ry="150" fill="url(#glow)"/>
   <ellipse cx="600" cy="575" rx="560" ry="34" fill="#0d1626" opacity=".85"/>

@@ -1,0 +1,278 @@
+---
+title: "Prompt Caching, Part 3: OpenAI, Codex and pi"
+excerpt: "How OpenAI's prompt cache works on older and newer models, what Codex and pi actually send, recorded through a proxy, how the cache follows each turn, and what a new session and the WebSocket transport change."
+date: 2026-12-09
+reading_time: 12 mins
+categories: [ai, developer-tools]
+tags: [prompt-caching, openai, codex, pi, agents]
+hero_image: /images/prompt-caching-deep-dive-hero.png
+series:
+  name: "Prompt Caching Deep Dive"
+  part: 3
+comments: true
+draft: false
+---
+
+
+In [Part 2](/blog/2026/12/09/prompt-caching-part-2), I recorded what Claude Code sends to Anthropic. Three things came out of it:
+
+- **You mark what to cache.** A `cache_control` breakpoint on a block asks Anthropic to cache everything up to it.
+- **Claude Code uses two kinds of breakpoint.** Fixed ones on the system prompt are shared by every session. A moving one on the last block makes each request read the previous one and write only what's new.
+- **Everything that changes goes after what doesn't.** Updates, late tools and settings arrive as messages, so the start of the request never changes.
+
+This part does the same for OpenAI, with two harnesses: Codex, OpenAI's own, and pi, an open-source one. First, what a request to OpenAI looks like and how OpenAI caches it, which changed with GPT-5.6. Then what Codex and pi send, and how the cache follows them turn by turn.
+
+# A request to OpenAI
+
+OpenAI has two APIs for sending a prompt.
+
+**Chat Completions** is the older one, and the one many other providers copy. A request is a list of messages, with the system prompt first:
+
+```json
+{
+  "model": "gpt-6-luna",
+  "tools": [ { "type": "function", "function": { "name": "read", "parameters": { "…": "…" } } } ],
+  "messages": [
+    { "role": "developer", "content": "You are …" },
+    { "role": "user", "content": "What does median in stats.py do with an empty list?" }
+  ]
+}
+```
+
+**The Responses API** came in March 2025. The prompt is still one list, now called `input`, but tool calls and their results are items of their own instead of parts of a message:
+
+```json
+{
+  "model": "gpt-6-luna",
+  "tools": [
+    { "type": "function", "name": "read", "description": "Read a file…", "parameters": { "…": "…" } }
+  ],
+  "input": [
+    { "role": "developer", "content": "You are …" },
+    { "role": "user", "content": "What does median in stats.py do with an empty list?" },
+    { "type": "function_call", "call_id": "call_1", "name": "read", "arguments": "{\"path\":\"stats.py\"}" },
+    { "type": "function_call_output", "call_id": "call_1", "output": "def median(xs): …" }
+  ],
+  "prompt_cache_key": "session-1234",
+  "store": false
+}
+```
+
+- **`input` holds everything after the tools,** in order: the system prompt as a `developer` message, then the conversation.
+- **Tools can also go in `input`,** as an `additional_tools` item. Both harnesses do this, with the item first, where it caches just like the `tools` field. The advantage shows when tools change mid-session, covered under Codex below.
+- **`prompt_cache_key`** is a label for the cache, covered below.
+- **`store: false`** tells OpenAI not to keep the conversation. The harness sends the whole conversation every time, as with Anthropic.
+
+There is also a top-level `instructions` field, but neither harness uses it. From GPT-6.2 on, OpenAI's docs say `instructions` are placed after `input` and billed uncached on every request. A system prompt that should be cached goes in a `developer` message at the start.
+
+Chat Completions isn't going away. OpenAI's migration guide says "While Chat Completions remains supported, Responses is recommended for all new projects", and new models such as `gpt-6-luna` still list both. But agents are pushed to Responses:
+
+- **Tool calls.** On `gpt-6-luna`, Chat Completions supports function calling only with reasoning turned off (`reasoning_effort: "none"`). On GPT-6 Astra, tool calling needs Responses.
+- **Cache settings.** Chat Completions accepted `prompt_cache_options`, but refused the 12-hour lifetime: "Supported values are: '30m'".
+- **The older agent API is gone.** The Assistants API shut down on 26 August 2026, with Responses as its replacement.
+
+So both harnesses here use the Responses API. Caching itself works the same on both: I sent the same growing conversation through each to `gpt-6-luna`, and on both, each request read everything the previous one had written. Only the names in the response differ: `usage.prompt_tokens_details` on Chat Completions, `usage.input_tokens_details` on Responses.
+
+## How OpenAI caches
+
+OpenAI caches long requests on its own, on every model. You don't have to mark anything. What GPT-5.6 changed is where a cached prefix can end, and what writing it costs.
+
+- **Before GPT-5.6,** OpenAI cached the start of each request at fixed intervals, every 2,048 tokens on GPT-5.5, wherever the messages ended. Writing was free.
+- **From GPT-5.6 on,** a cached prefix ends at a breakpoint, as on Anthropic. If you don't mark one, OpenAI puts one at the end of the latest message: your prompt, a tool result, or the developer messages at the start. This is called implicit mode. Writing now costs extra.
+
+| | Before GPT-5.6 | GPT-5.6 and later |
+|---|---|---|
+| A cached prefix ends | at fixed intervals (2,048 tokens on GPT-5.5) | at the end of the latest message |
+| Writing | free | 1.25× the input price for 30 minutes, 2.5× for 12 hours |
+| Reading | 0.1× on GPT-5 models | 0.1×, or 0.05× on some models |
+| Lifetime | up to 24 hours (`prompt_cache_retention: "24h"`, the default for most organizations), or up to an hour with `"in_memory"` | at least 30 minutes, or at least 12 hours with `prompt_cache_options: {"ttl": "12h"}` |
+
+Both harnesses in this part use implicit mode, so two more rules matter.
+
+**A request checks several prefixes.** To find an entry, OpenAI tries the request's own breakpoint, up to 20 earlier message endings, and the end of the developer messages at the start. So a request that starts with the whole previous request finds that request's entry. And a request that matches nothing else can still read its system prompt, like Claude Code's fixed breakpoints.
+
+**`prompt_cache_key` keeps entries apart.** It is a label you choose. On older models it only helped OpenAI route similar requests to the same machines. On GPT-5.6 and later, the docs say it gives "separate cache accounting". I sent the same 11,000-token prefix to `gpt-6-luna` five times:
+
+| Request | Read | Written |
+|---|---:|---:|
+| key A | 0 | 11,019 |
+| key B, same prefix | **0** | 11,019 |
+| key A again | 11,014 | 5 |
+| no key | 0 | 11,019 |
+| no key again | 11,014 | 5 |
+
+A request reads only entries written under its own key. Both harnesses use a key per session, which matters below.
+
+You can also place breakpoints yourself, with explicit mode. Then nothing is cached except where you mark:
+
+```json {3,7}
+{
+  "model": "gpt-6-luna",
+  "prompt_cache_options": { "mode": "explicit" },
+  "input": [
+    { "role": "developer", "content": [
+      { "type": "input_text", "text": "You are …",
+        "prompt_cache_breakpoint": { "mode": "explicit" } }
+    ] },
+    { "role": "user", "content": "…" }
+  ]
+}
+```
+
+On `gpt-6-luna`, the first request wrote the 11,014-token developer message, and a second with a different prompt read all of it. Neither harness uses explicit mode.
+
+# What Codex sends
+
+I recorded Codex 0.174 with the same proxy as in Part 2, [`proxy/record.mjs`](https://github.com/manojlds/prompt-cache-deepdive/blob/main/proxy/record.mjs). I used `gpt-6-luna` and an API key, and the same two prompts in the same small project: what `median` does with an empty list, then make `mean` and `median` raise `ValueError`.
+
+Codex prefers a WebSocket. With the proxy refusing the upgrade, it falls back to plain HTTP, which is easier to read; the WebSocket comes later. Here is its first request, cut down:
+
+```json {4,9,12,14}
+{
+  "model": "gpt-6-luna",
+  "input": [
+    { "type": "additional_tools", "role": "developer", "tools": [ "… functions, clock, collaboration" ] },
+    { "type": "message", "role": "developer", "content": [ { "type": "input_text", "text": "You are Codex, an agent based on GPT-6. …" } ] },
+    { "type": "message", "role": "developer", "content": [ { "type": "input_text", "text": "<skills_instructions> … <permissions instructions> …" } ] },
+    { "type": "message", "role": "developer", "content": [ { "type": "input_text", "text": "<multi_agent_role> …" } ] },
+    { "type": "message", "role": "developer", "content": [ { "type": "input_text", "text": "<multi_agent_mode> …" } ] },
+    { "type": "message", "role": "user", "content": [ { "type": "input_text", "text": "<environment_context> <cwd>…</cwd> <shell>zsh</shell> <current_date>2026-12-09</current_date> …" } ] },
+    { "type": "message", "role": "user", "content": [ { "type": "input_text", "text": "What does median in stats.py do with an empty list?" } ] }
+  ],
+  "prompt_cache_key": "01a25acd-6cf6-7ba3-91c5-c777abf71428",
+  "store": false,
+  "include": [ "reasoning.encrypted_content" ],
+  "reasoning": { "effort": "medium", "context": "all_turns" },
+  "parallel_tool_calls": false,
+  "stream": true
+}
+```
+
+The request has no breakpoints and no `prompt_cache_options`, so it runs in implicit mode. A few things stand out:
+
+- **The tools come first,** as an `additional_tools` item, then four developer messages: the base prompt, skills and permissions, and two about sub-agents. Together they are 13,192 of the request's 13,534 tokens, counted with OpenAI's token counter, and they are the same in every session.
+- **The environment comes after them,** as a user message with the folder, the shell and the date. It changes between sessions and days, so it sits after everything that doesn't, as Claude Code's does.
+- **`prompt_cache_key` is the session's id.** Every request in the session sends the same key, and no other session does.
+- **Reasoning comes back encrypted.** `include` asks for the model's reasoning in a form only OpenAI can read, covered below.
+
+## Turn by turn
+
+Each later request is the previous request plus what happened since. After a tool call, Codex adds the model's reasoning, a short commentary message, the tool call and its result. After a prompt, it adds the model's answer and the new prompt. Nothing earlier changes. The two prompts made five requests:
+
+| Request | Input | Read | Written | Uncached |
+|---|---:|---:|---:|---:|
+| Turn 1 | 13,534 | 0 | 13,531 | 3 |
+| Turn 1, after a tool call | 13,672 | 13,531 | 138 | 3 |
+| Turn 1, after another tool call | 13,841 | 13,669 | 169 | 3 |
+| Turn 2, resumed in a new process | 13,942 | 13,838 | 101 | 3 |
+| Turn 2, after the edit | 14,220 | 13,939 | 278 | 3 |
+
+The columns come from `usage` in each response: `input_tokens` is the whole prompt, and `input_tokens_details` splits out `cached_tokens` (read) and `cache_write_tokens` (written). The rest is uncached, and here it was always 3 tokens. They sit at the very end of the request, after anything that gets cached, so every request pays full price for them. OpenAI's docs don't say what they are.
+
+It is the same pattern as Claude Code, without Codex marking anything. A request ends with a user message or a tool result, so the implicit breakpoint goes at its end, and the request writes an entry that ends there. The next request starts with the whole previous request, checks the earlier message endings, finds that entry, and writes only what's new.
+
+All writes here are 30-minute ones, at 1.25× the input price, and reads cost 0.1×. At those prices, the five requests cost the same as about 23,000 uncached tokens, against about 69,000 without caching. Most of it is the first write, 13,531 tokens at 1.25×.
+
+## The model's reasoning
+
+The model reasons before it answers. Those tokens are billed as output, but OpenAI doesn't show them: "reasoning tokens are not visible via the API". You can ask for a summary instead. Codex doesn't.
+
+What comes back is a `reasoning` item with the reasoning encrypted. Codex asks for it with `include: ["reasoning.encrypted_content"]`. With `store: false`, OpenAI keeps nothing, so this is the only copy. In my capture, 14 reasoning tokens came back as 3,108 characters of ciphertext and an empty summary.
+
+Codex sends the item back on every later request, in its place in the history. OpenAI decrypts it, and because Codex sets `reasoning.context: "all_turns"`, the model sees its reasoning from earlier turns too. Older models default to `"current_turn"`, which leaves earlier turns' reasoning out.
+
+For the cache, the item is input like any other. It sits in the history and never changes, so the requests above read it along with everything else. What breaks it is changing what comes before it: OpenAI's docs say that "can cause the API to drop that reasoning", and the prefix changes from that point on too. OpenAI also drops reasoning when you switch to another model family, "as one of our safeguards against distillation".
+
+## A new session
+
+Every Codex session has its own `prompt_cache_key`, and a request only reads entries written under its key. So a new session reads nothing, even though its first 13,192 tokens are the same as the last session's. A second session I recorded read 0 on its first request and wrote about 13,500 tokens again.
+
+Claude Code does the opposite: its tools and system prompt are read across sessions, and only the conversation is written again. For a harness that starts many short sessions, such as one sub-agent per task, a write at 1.25× on every start adds up. The key is a choice, not a requirement: without it, my test above shared entries across requests.
+
+## Over a WebSocket
+
+By default, Codex talks to OpenAI over a WebSocket, a connection that stays open for the whole session. I let the proxy pass the WebSocket through and recorded the messages on it:
+
+- **Codex sends a "prewarm" first,** `generate: false` with no input and no tools. It is billed 2 input tokens, so it opens the connection without warming the prompt cache. OpenAI's docs describe a separate `prompt_cache_options.prewarm`, billed as a write, which Codex doesn't use.
+- **The first real request sends everything,** chained to the prewarm with `previous_response_id`.
+- **Each later request sends only the new items,** with `previous_response_id` set to the response before it. OpenAI keeps the earlier items in memory for that connection.
+
+The cache doesn't change. Each request is still the whole conversation to the model. Codex's totals for the two turns showed the same as over HTTP: apart from those 3 tokens at the end, every request read or wrote its whole prompt. OpenAI's docs say so too: "all previous input tokens for responses in the chain are billed as input tokens". The WebSocket saves sending the conversation again, not paying for it.
+
+## Late tools and compaction
+
+When a tool server connects after the session has started, Codex doesn't touch the tools at the start. After the next tool result, it adds a developer message announcing the change and a second `additional_tools` item with the new tools. I saw this with a ChatGPT account, whose connected apps arrive late. It is the same idea as Claude Code's `tool_addition` blocks, and it is why the tools are an item: pi's docs say a later `additional_tools` item can replace a tool from an earlier item, but not one from the `tools` field.
+
+There is a small cost. Implicit mode puts the breakpoint at the end of the tool result, and an `additional_tools` item can't hold one. So whatever Codex adds after the tool result falls outside that request's entry: that request pays full price for it, and the next request writes it. I measured the same with a script that added a developer message after each tool result, about 50 tokens each time.
+
+I didn't record compaction this time. Codex's source (0.174) says it sends the same request with a compaction item at the end, so the compaction request itself can read the conversation's cache. The conversation is then replaced by the summary. As in Part 2, the next request should still read the tools and developer messages through the fallback, and write everything after them again.
+
+# What pi sends
+
+pi is an open-source coding agent that works with many providers. I recorded pi 1.8 with its `openai` provider, `gpt-6-luna` and the same two prompts. Its first request, cut down:
+
+```json {7,11}
+{
+  "model": "gpt-6-luna",
+  "input": [
+    { "type": "additional_tools", "role": "developer", "tools": [ "read", "bash", "edit", "write" ] },
+    { "role": "developer", "content": "You are a coding assistant running inside pi, a coding agent harness. …" },
+    { "role": "user", "content": "What does median in stats.py do with an empty list?" },
+    { "type": "configuration_update", "reasoning": { "effort": "medium" } }
+  ],
+  "reasoning": { "effort": "medium", "summary": "auto" },
+  "include": [ "reasoning.encrypted_content" ],
+  "prompt_cache_key": "pi-luna-api-1796819925",
+  "store": false,
+  "stream": true
+}
+```
+
+It is built like Codex's, only much smaller: four tools and a short system prompt, about 1,500 tokens. Two things differ:
+
+- **The reasoning effort is an item.** pi keeps the top-level `reasoning.effort` fixed at `medium` and puts the level you chose in a `configuration_update` item at the end of each request. Changing the level adds an item instead of changing the request's settings. OpenAI's docs give this item as the way to change effort without rewriting the prefix. It is the same trick as Claude Code's `output_config` system message.
+- **The key and the session headers carry the session id.** pi sends `prompt_cache_key`, a `session-id` header and `x-client-request-id`, all set to the session's id.
+
+The same pattern followed:
+
+| Request | Input | Read | Written | Uncached |
+|---|---:|---:|---:|---:|
+| Turn 1 | 1,558 | 0 | 1,555 | 3 |
+| Turn 1, after a tool call | 1,610 | 1,555 | 52 | 3 |
+| Turn 1, after another tool call | 1,710 | 1,607 | 100 | 3 |
+| Turn 2, a new process | 1,783 | 1,707 | 73 | 3 |
+| Turn 2, after the edit | 1,935 | 1,780 | 152 | 3 |
+
+pi has settings for the cache, which Codex doesn't:
+
+- **`PI_CACHE_RETENTION=long`** sends `prompt_cache_retention: "24h"` on models before GPT-5.6. On newer ones it sends `prompt_cache_options: {"ttl": "30m"}`, which is the default lifetime anyway, not the 12-hour one.
+- **Cache warming** (`cacheWarming`, on by default) keeps a session's cache alive for up to 30 minutes between runs, when the model declares a cache lifetime and pi estimates it saves at least $0.05.
+- **`notices.cacheMisses`** shows a notice when a response pays again for a large part of the cache, such as after a model switch or a long pause.
+
+<details>
+<summary><strong>With a ChatGPT sign-in, the numbers are different</strong></summary>
+
+Codex and pi can also sign in with a ChatGPT subscription instead of an API key. Requests then go to a different backend, `chatgpt.com/backend-api/codex`, and the cache behaves differently. I ran the same two prompts both ways:
+
+| Harness | Request | Input | Read |
+|---|---|---:|---:|
+| Codex | turn 1 | 14,818 | 11,264 |
+| | after a tool call | 21,504 | 11,264 |
+| | after another | 21,663 | 14,592 |
+| | turn 2, new process | 23,908 | 11,264 |
+| pi | turn 1 | 1,871 | 0 |
+| | after a tool call | 1,920 | 1,792 |
+| | after another | 2,020 | 1,792 |
+| | turn 2, new process | 2,084 | 0 |
+
+A request often missed the request just before it and read only an older entry: the start every Codex session shares (11,264), or the request before last. The first request of a new process sometimes read nothing. Every response reported 0 tokens written, and every read was a multiple of 128. The same harnesses on the API read all of the previous request every time, so this is the backend, not the harnesses. Codex's request grows to 21,504 tokens here because a ChatGPT account adds its connected apps as late tools.
+
+This is how a subscription works today, not how OpenAI's cache works, and a subscription isn't billed per token anyway.
+
+</details>
+
+# What Part 3 adds up to
+
+OpenAI's newer models cache much as Anthropic's do: prefixes that end at a breakpoint, a premium to write, a discount to read, and a few fallback positions to check. The difference is who places the breakpoint. Claude Code marks four itself. Codex and pi mark none and let implicit mode put one at the end of each request, which gives the same result: each request reads the last one and writes only what's new.
+
+Both harnesses follow the same rules as Claude Code: the fixed part first, the environment after it, new tools and settings appended as items, nothing earlier rewritten. The one real difference is the key. Both set `prompt_cache_key` to the session, so on OpenAI every session writes its tools and system prompt again, where Claude Code reads them. And over a WebSocket, Codex sends less, but OpenAI still reads and bills the whole conversation.
