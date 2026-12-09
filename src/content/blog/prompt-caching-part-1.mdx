@@ -173,9 +173,9 @@ A provider that caches your prompt is keeping these tensors for you, somewhere, 
 
 The serving engine stores this cache by prefix: two requests that start with the same tokens share it, and the least recently used entries are dropped when memory runs out. ([vLLM](https://docs.vllm.ai/en/latest/design/prefix_caching.html) and [SGLang](https://www.lmsys.org/blog/2024-01-17-sglang) describe how they do it.)
 
-## Where 48 gigabytes go
+## Where the gigabytes go
 
-If a 100k-token prompt can need 48 GB, how does anyone keep caches for millions of users? In three ways.
+If a 100k-token prompt can need 48 GiB, how does anyone keep caches for millions of users? In three ways.
 
 **They make it smaller.** Production models store far less per token than the plain shapes worked out above, and much of a modern model's design goes into that. DeepSeek's models keep one small compressed vector per token in place of full keys and values, some layers only look at the last few thousand tokens, and the numbers can be stored at lower precision. Making the cache cheap to keep is now a design goal in its own right.
 
@@ -206,7 +206,7 @@ That gives you the shape of every provider's offer:
 - **It is keyed on exact tokens, from the start.** Anthropic's docs say hits need "100 percent identical prompt segments".
 - **It lives on particular machines.** Your request has to reach a machine that holds your prefix, so providers route by a hash of the prompt's start, and sometimes by a key you give them.
 - **It doesn't last, or it costs more to keep.** In GPU memory an entry lasts minutes. Longer lifetimes mean a slower, larger tier, which is likely why longer lifetimes charge more to write. (That reason is my inference; providers don't explain their prices.)
-- **There is a minimum size.** Below a few hundred tokens it isn't worth the bookkeeping.
+- **There is a minimum size**, from 512 to 4,096 tokens depending on the provider and model. A shorter prompt isn't cached at all.
 
 # What it adds up to
 
