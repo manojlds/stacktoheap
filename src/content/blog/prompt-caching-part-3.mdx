@@ -65,9 +65,11 @@ OpenAI has two APIs for sending a prompt.
 
 There is also a top-level `instructions` field, but neither harness uses it. From GPT-6.2 on, OpenAI's docs say `instructions` are placed after `input` and billed uncached on every request. A system prompt that should be cached goes in a `developer` message at the start.
 
+## Why both harnesses use Responses
+
 Chat Completions isn't going away. OpenAI's migration guide says "While Chat Completions remains supported, Responses is recommended for all new projects", and new models such as `gpt-6-luna` still list both. But agents are pushed to Responses:
 
-- **Tool calls.** On `gpt-6-luna`, Chat Completions supports function calling only with reasoning turned off (`reasoning_effort: "none"`). On GPT-6 Astra, tool calling needs Responses.
+- **Tool calls.** On `gpt-6-luna`, Chat Completions supports function calling only with reasoning turned off (`reasoning_effort: "none"`).
 - **Cache settings.** Chat Completions accepted `prompt_cache_options`, but refused the 12-hour lifetime: "Supported values are: '30m'".
 - **The older agent API is gone.** The Assistants API shut down on 26 August 2026, with Responses as its replacement.
 
@@ -197,11 +199,11 @@ By default, Codex talks to OpenAI over a WebSocket, a connection that stays open
 - **The first real request sends everything,** chained to the prewarm with `previous_response_id`.
 - **Each later request sends only the new items,** with `previous_response_id` set to the response before it. OpenAI keeps the earlier items in memory for that connection.
 
-The cache doesn't change. Each request is still the whole conversation to the model. Codex's totals for the two turns showed the same as over HTTP: apart from those 3 tokens at the end, every request read or wrote its whole prompt. OpenAI's docs say so too: "all previous input tokens for responses in the chain are billed as input tokens". The WebSocket saves sending the conversation again, not paying for it.
+The cache doesn't change. Each request is still the whole conversation to the model. Codex's own token totals for the two turns matched the HTTP run: apart from those 3 tokens at the end, every request read or wrote its whole prompt. OpenAI's docs say so too: "all previous input tokens for responses in the chain are billed as input tokens". The WebSocket saves sending the conversation again, not paying for it.
 
 ## Late tools and compaction
 
-When a tool server connects after the session has started, Codex doesn't touch the tools at the start. After the next tool result, it adds a developer message announcing the change and a second `additional_tools` item with the new tools. I saw this with a ChatGPT account, whose connected apps arrive late. It is the same idea as Claude Code's `tool_addition` blocks, and it is why the tools are an item: pi's docs say a later `additional_tools` item can replace a tool from an earlier item, but not one from the `tools` field.
+When a tool server connects after the session has started, Codex doesn't touch the tools at the start. After the next tool result, it adds a developer message announcing the change and a second `additional_tools` item with the new tools. I saw this with a ChatGPT account, whose connected apps arrive late. It is the same idea as Claude Code's `tool_addition` blocks, and it is why the tools are an item: a comment in pi's source says a later `additional_tools` item can replace a tool from an earlier item, but not one from the `tools` field.
 
 There is a small cost. Implicit mode puts the breakpoint at the end of the tool result, and an `additional_tools` item can't hold one. So whatever Codex adds after the tool result falls outside that request's entry: that request pays full price for it, and the next request writes it. I measured the same with a script that added a developer message after each tool result, about 50 tokens each time.
 
@@ -246,7 +248,7 @@ The same pattern followed:
 pi has settings for the cache, which Codex doesn't:
 
 - **`PI_CACHE_RETENTION=long`** sends `prompt_cache_retention: "24h"` on models before GPT-5.6. On newer ones it sends `prompt_cache_options: {"ttl": "30m"}`, which is the default lifetime anyway, not the 12-hour one.
-- **Cache warming** (`cacheWarming`, on by default) keeps a session's cache alive for up to 30 minutes between runs, when the model declares a cache lifetime and pi estimates it saves at least $0.05.
+- **Cache warming** (`cacheWarming`, on by default) keeps a session's cache alive for up to 30 minutes between runs, when pi estimates it saves at least $0.05. It only runs for models whose entry in pi's catalog declares a cache lifetime. In pi 1.8 no OpenAI model does, so it does nothing here.
 - **`notices.cacheMisses`** shows a notice when a response pays again for a large part of the cache, such as after a model switch or a long pause.
 
 <details>
@@ -271,7 +273,7 @@ This is how a subscription works today, not how OpenAI's cache works, and a subs
 
 </details>
 
-# What Part 3 adds up to
+# What it adds up to
 
 OpenAI's newer models cache much as Anthropic's do: prefixes that end at a breakpoint, a premium to write, a discount to read, and a few fallback positions to check. The difference is who places the breakpoint. Claude Code marks four itself. Codex and pi mark none and let implicit mode put one at the end of each request, which gives the same result: each request reads the last one and writes only what's new.
 
