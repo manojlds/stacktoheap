@@ -10,9 +10,9 @@ b += box(1090, 60, 296, 120, "OpenAI", "Chat or Responses API")
 b += box(1090, 230, 296, 120, "Anthropic", "Messages API")
 # requests, left to right
 b += arrow("M220 190H362")
-b += t(295, 158, "Chat", 17, ACC, 700) + t(295, 178, "Completions", 17, ACC, 700)
+b += t(295, 146, "Chat", 17, ACC, 700) + t(295, 166, "Completions", 17, ACC, 700)
 b += arrow("M590 190H732")
-b += t(665, 158, "provider's", 17, ACC, 700) + t(665, 178, "own format", 17, ACC, 700)
+b += t(665, 146, "provider's", 17, ACC, 700) + t(665, 166, "own format", 17, ACC, 700)
 b += arrow("M960 190H1025V120H1082")
 b += arrow("M960 220H1025V290H1082")
 # replies come back translated

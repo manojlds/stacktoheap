@@ -97,7 +97,7 @@ By LiteLLM's own cost tracking, the five plain Claude requests cost $0.0084, and
 - **On OpenAI, all three ways cached the same.** The cache settings made no difference.
 - **On Claude, only breakpoints cached.** Plain read nothing, and the key broke the requests.
 
-# Why
+# Why the providers differ
 
 The two providers decide what to cache in different ways.
 
@@ -114,9 +114,9 @@ OpenAI has a few cache settings, and Chat Completions accepts all of them, as Re
 | `prompt_cache_options` | On GPT-5.6 and later, how long what you write lasts (30 minutes, or 12 hours on Responses only), and whether you set breakpoints yourself (explicit mode). |
 | `prompt_cache_breakpoint` | A breakpoint you set yourself, in explicit mode. |
 
-None of these is needed for caching to work, as the table above shows.
+None of these is needed for caching to work, as the results above show.
 
-`prompt_cache_breakpoint` works only on OpenAI. For a breakpoint that works on any provider, LiteLLM uses Anthropic's field, `cache_control`.
+`prompt_cache_breakpoint` is OpenAI's own field. The script uses Anthropic's instead, `cache_control`, which LiteLLM accepts for every provider. What LiteLLM does with OpenAI's field comes below.
 
 # From the script to the provider
 
@@ -195,9 +195,9 @@ On the next request, the script moves its second breakpoint to the new last mess
 
 The script called Chat Completions, but OpenAI received a Responses API request. LiteLLM switched APIs on the way, and turned each answer back into a Chat Completions reply, so the app never sees it.
 
-It did this because of the reasoning. These OpenAI requests had tools and reasoning on, at a low setting, as an agent's would. OpenAI's Chat Completions doesn't accept that mix on newer models: its docs say `gpt-6-luna` takes tools there only with reasoning off. LiteLLM's code applies this from GPT-5.4 on.
+It did this because of the reasoning. These OpenAI requests had tools and reasoning on, at a low setting, as an agent's would. (The Claude requests in the tables above had thinking off; the thinking section below turns it on.) OpenAI's Chat Completions doesn't accept that mix on newer models: its docs say `gpt-6-luna` takes tools there only with reasoning off. LiteLLM's code applies this from GPT-5.4 on.
 
-With reasoning off, LiteLLM kept the request on Chat Completions. Then the breakpoints reached OpenAI unchanged, and OpenAI ignored them. The cache numbers were the same either way, so breakpoints do no harm on OpenAI.
+With reasoning off, LiteLLM kept the request on Chat Completions. Then the breakpoints reached OpenAI unchanged, and OpenAI ignored them. The cache behaved the same either way, so breakpoints do no harm on OpenAI.
 
 ## Letting the gateway add the breakpoints
 
