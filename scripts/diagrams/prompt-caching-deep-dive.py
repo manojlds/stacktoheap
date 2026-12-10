@@ -137,7 +137,7 @@ b += box(IT - 250, 20, 382, 84, "Query from “it”", "what do I refer to?", st
 b += arrow(f"M{IT + CW / 2} 208V112", "c")
 b += step(IT - 270, 46, ["1. “it” asks"], "end")
 # 2. compare with every key
-b += f'<path d="M{IT - 250} 136H{col(0) + CW / 2}" stroke="{ACC}" stroke-width="3" stroke-dasharray="9 7" fill="none"/>'
+b += f'<path d="M{col(6) + CW / 2} 104V136H{col(0) + CW / 2}" stroke="{ACC}" stroke-width="3" stroke-dasharray="9 7" fill="none"/>'
 for i in range(7):
     x = col(i)
     b += f'<path d="M{x + CW / 2} 136V146" stroke="{ACC}" stroke-width="3"/>'
@@ -244,16 +244,17 @@ b = ''
 X0 = 300
 HEAD = [("", "tools", 90), ("", "system[1]", 110), ("", "system[2]", 110)]
 S1, S2 = X0 + 90 + 110, X0 + 310          # ends of system[1] and system[2]
-P1 = ("user", "prompt 1", 120)
-CALL, RESULT = ("assistant", "Read call", 130), ("user", "tool result", 140)
+P1 = ("user", "prompt 1", 110)
+ENV = ("system", "environment", 150)   # messages[1]: the environment and late tools, after the first prompt
+CALL, RESULT = ("assistant", "Read call", 120), ("user", "tool result", 130)
 rows = [
-    ("Request 1", "your first prompt", HEAD + [P1], 3, [], "writes everything"),
-    ("Request 2", "the model called Read", HEAD + [P1, CALL, RESULT], 4, [4],
+    ("Request 1", "your first prompt", HEAD + [P1, ENV], 3, [], "writes everything"),
+    ("Request 2", "the model called Read", HEAD + [P1, ENV, CALL, RESULT], 5, [5],
      "reads request 1, writes the Read call and its result"),
     ("Request 3", "it answered, you asked again",
-     HEAD + [P1, CALL, RESULT, ("assistant", "answer", 110), ("user", "prompt 2", 110)], 6, [6],
+     HEAD + [P1, ENV, CALL, RESULT, ("assistant", "answer", 110), ("user", "prompt 2", 110)], 7, [7],
      "reads request 2, writes the answer and your next prompt"),
-    ("A new session", "a different first prompt", HEAD + [("user", "another prompt", 170)], 3, [],
+    ("A new session", "a different first prompt", HEAD + [("user", "another prompt", 170), ENV], 3, [],
      "reads only the tools and system prompt, through the fixed breakpoints"),
 ]
 prev_end = None
@@ -285,13 +286,13 @@ b += seg(420, ly, 120, "written", "write", 44) + t(552, ly + 29, "to the cache",
 b += flag(820, ly + 44) + t(856, ly + 29, "a breakpoint: cache_control", 18, GREY, 400, "start")
 write("prompt-caching-markers", 1400, 880, "Fixed and moving breakpoints",
       "Four requests, with the breakpoints Claude Code places. Two fixed breakpoints sit on the system prompt, after "
-      "system[1] and system[2], in every request. Request 1 sends tools, system and your first prompt, with a third "
-      "breakpoint on its last block, and writes everything. Request 2 adds the model's Read call and the tool result, "
+      "system[1] and system[2], in every request. Request 1 sends tools, system, your first prompt and the environment message, "
+      "with a third breakpoint on its last block, and writes everything. Request 2 adds the model's Read call and the tool result, "
       "with breakpoints on both, four in all; Anthropic walks back from the last one to request 1's entry, reads it, "
       "and writes only the two new blocks. Request 3 adds the model's answer and your next prompt, again with a "
       "breakpoint on each, reads request 2's entry and writes those two. A new session with a different first prompt "
       "can't use the conversation's entries; it reads only the tools and system prompt through the fixed breakpoints "
-      "and writes its own prompt.", b)
+      "and writes its own prompt and the environment message again.", b)
 
 # 7. Anatomy of Claude Code's first request
 b = ''
@@ -343,7 +344,7 @@ HEAD = [("tools + identity", 18398, "read", True), ("main prompt", 1707, "read",
 rows = [
     ("Before /compact", "the last request of turn 2",
      HEAD + [("the conversation", 13726, "read", False), ("reply", 640, "write", True), ("result", 96, "write", True)],
-     "reads 33,831, writes 736: the model's reply (a Read call) and the tool result"),
+     "reads 33,831, writes 736: the model's reply (a Bash call) and the tool result"),
     ("The compaction request", "the same, plus an instruction",
      HEAD + [("the conversation", 14218, "read", False), ("reply", 244, "write", True), ("summarise", 2177, "miss", False)],
      "reads 34,567, writes 244, 2,177 at full price; no ttl on its breakpoints, so 5 minutes"),
