@@ -228,7 +228,7 @@ b += t(30, RY + 92, "576 numbers after 30 layers", 18, GREY, 400, "start")
 b += arrow(f"M{30 + 9 * 34 + 10} {RY + 42}H{400}", "c", w=3)
 b += box(410, RY, 360, 84, "49,152 scores", "one for every token in the vocabulary", stroke=ACC, sw=3)
 b += arrow(f"M770 {RY + 42}H830", "c", w=3)
-b += box(840, RY, 300, 84, "the next token", "the highest score wins", stroke=ACC, sw=3)
+b += box(840, RY, 300, 84, "the next token", "here, the highest score", stroke=ACC, sw=3)
 write("prompt-caching-one-token", 1400, 940, "One token through SmolLM2-135M",
       "The token it is number 357 in SmolLM2's vocabulary of 49,152 tokens. The model looks up row 357 of a table with "
       "one row per token, the embedding table, and gets the token's embedding: 576 numbers, the model's hidden size. In each of the 30 layers, 9 heads, each with its own "
@@ -236,7 +236,7 @@ write("prompt-caching-one-token", 1400, 940, "One token through SmolLM2-135M",
       "64 numbers each, so there are 3 KV heads. Those 3 keys and 3 values, 384 numbers, are kept in the KV cache for "
       "this token in this layer. Each head reads the cache of every earlier token, and the 9 results join back into 576 "
       "numbers for the next layer. After 30 layers, the 576 numbers become 49,152 scores, one per token in the "
-      "vocabulary, and the highest score is the next token.", b)
+      "vocabulary, and here the highest score is taken as the next token.", b)
 
 
 # 6. Fixed and moving breakpoints, request by request, as Claude Code places them
