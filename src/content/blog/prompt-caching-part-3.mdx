@@ -1,10 +1,10 @@
 ---
 title: "Prompt Caching, Part 3: OpenAI, Codex and pi"
-excerpt: "How OpenAI's prompt cache works on older and newer models, what Codex and pi actually send, recorded through a proxy, how the cache follows each turn, and what a new session and the WebSocket transport change."
+excerpt: "How OpenAI's prompt cache works on older and newer models, what Codex, pi and OpenCode actually send, recorded through a proxy, how the cache follows each turn, and what a new session and the WebSocket transport change."
 date: 2026-12-09
-reading_time: 12 mins
+reading_time: 14 mins
 categories: [ai, developer-tools]
-tags: [prompt-caching, openai, codex, pi, agents]
+tags: [prompt-caching, openai, codex, pi, opencode, agents]
 hero_image: /images/prompt-caching-deep-dive-hero.png
 series:
   name: "Prompt Caching Deep Dive"
@@ -20,7 +20,7 @@ In [Part 2](/blog/2026/12/09/prompt-caching-part-2), I recorded what Claude Code
 - **Claude Code uses two kinds of breakpoint.** Fixed ones on the system prompt are shared by every session. A moving one on the last block makes each request read the previous one and write only what's new.
 - **Everything that changes goes after what doesn't.** Updates, late tools and settings arrive as messages, so the start of the request never changes.
 
-This part does the same for OpenAI, with two harnesses: Codex, OpenAI's own, and pi, an open-source one. First, what a request to OpenAI looks like and how OpenAI caches it, which changed with GPT-5.6. Then what Codex and pi send, and how the cache follows them turn by turn.
+This part does the same for OpenAI, with three harnesses: Codex, OpenAI's own, and two open-source ones, pi and OpenCode. First, what a request to OpenAI looks like and how OpenAI caches it, which changed with GPT-5.6. Then what each of them sends, and how the cache follows them turn by turn.
 
 # A request to OpenAI
 
@@ -65,7 +65,7 @@ OpenAI has two APIs for sending a prompt.
 
 There is also a top-level `instructions` field, but neither harness uses it. From GPT-6.2 on, OpenAI's docs say `instructions` are placed after `input` and billed uncached on every request. A system prompt that should be cached goes in a `developer` message at the start.
 
-## Why both harnesses use Responses
+## Why the harnesses use Responses
 
 Chat Completions isn't going away. OpenAI's migration guide says "While Chat Completions remains supported, Responses is recommended for all new projects", and new models such as `gpt-6-luna` still list both. But agents are pushed to Responses:
 
@@ -73,7 +73,7 @@ Chat Completions isn't going away. OpenAI's migration guide says "While Chat Com
 - **Cache settings.** Chat Completions accepted `prompt_cache_options`, but refused the 12-hour lifetime: "Supported values are: '30m'".
 - **The older agent API is gone.** The Assistants API shut down on 26 August 2026, with Responses as its replacement.
 
-So both harnesses here use the Responses API. Caching itself works the same on both: I sent the same growing conversation through each to `gpt-6-luna`, and on both, each request read everything the previous one had written. Only the names in the response differ: `usage.prompt_tokens_details` on Chat Completions, `usage.input_tokens_details` on Responses.
+So all three harnesses here use the Responses API. Caching itself works the same on both: I sent the same growing conversation through each to `gpt-6-luna`, and on both, each request read everything the previous one had written. Only the names in the response differ: `usage.prompt_tokens_details` on Chat Completions, `usage.input_tokens_details` on Responses.
 
 ## How OpenAI caches
 
@@ -211,7 +211,7 @@ I didn't record compaction this time. Codex's source (0.174) says it sends the s
 
 # What pi sends
 
-pi is an open-source coding agent that works with many providers. I recorded pi 1.8 with its `openai` provider, `gpt-6-luna` and the same two prompts. Its first request, cut down:
+pi is an open-source coding agent that works with many providers. I recorded pi 1.10 with its `openai` provider, `gpt-6-luna` and the same two prompts. Its first request, cut down:
 
 ```json {7,11}
 {
@@ -224,13 +224,13 @@ pi is an open-source coding agent that works with many providers. I recorded pi 
   ],
   "reasoning": { "effort": "medium", "summary": "auto" },
   "include": [ "reasoning.encrypted_content" ],
-  "prompt_cache_key": "pi-luna-api-1796819925",
+  "prompt_cache_key": "0bf2e289-440d-4aa8-95d3-9d2113bac4d0",
   "store": false,
   "stream": true
 }
 ```
 
-It is built like Codex's, only much smaller: four tools and a short system prompt, about 1,500 tokens. Two things differ:
+It is built like Codex's, only much smaller: four tools and a short system prompt, about 1,600 tokens. Two things differ:
 
 - **The reasoning effort is an item.** pi keeps the top-level `reasoning.effort` fixed at `medium` and puts the level you chose in a `configuration_update` item at the end of each request. Changing the level adds an item instead of changing the request's settings. OpenAI's docs give this item as the way to change effort without rewriting the prefix. It is the same trick as Claude Code's `output_config` system message.
 - **The key and the session headers carry the session id.** pi sends `prompt_cache_key`, a `session-id` header and `x-client-request-id`, all set to the session's id.
@@ -239,22 +239,24 @@ The same pattern followed:
 
 | Request | Input | Read | Written | Uncached |
 |---|---:|---:|---:|---:|
-| Turn 1 | 1,558 | 0 | 1,555 | 3 |
-| Turn 1, after a tool call | 1,610 | 1,555 | 52 | 3 |
-| Turn 1, after another tool call | 1,710 | 1,607 | 100 | 3 |
-| Turn 2, a new process | 1,783 | 1,707 | 73 | 3 |
-| Turn 2, after the edit | 1,935 | 1,780 | 152 | 3 |
+| Turn 1 | 1,591 | 0 | 1,588 | 3 |
+| Turn 1, after a tool call | 1,644 | 1,588 | 53 | 3 |
+| Turn 1, after another tool call | 1,744 | 1,641 | 100 | 3 |
+| Turn 2, a new process | 1,807 | 1,741 | 63 | 3 |
+| Turn 2, after the edit | 1,959 | 1,804 | 152 | 3 |
+
+A new session got a new key, read nothing, and wrote the same 1,588 tokens again, as with Codex.
 
 pi has settings for the cache, which Codex doesn't:
 
 - **`PI_CACHE_RETENTION=long`** sends `prompt_cache_retention: "24h"` on models before GPT-5.6. On newer ones it sends `prompt_cache_options: {"ttl": "30m"}`, which is the default lifetime anyway, not the 12-hour one.
-- **Cache warming** (`cacheWarming`, on by default) keeps a session's cache alive for up to 30 minutes between runs, when pi estimates it saves at least $0.05. It only runs for models whose entry in pi's catalog declares a cache lifetime. In pi 1.8 no OpenAI model does, so it does nothing here.
+- **Cache warming** (`cacheWarming`, on by default) keeps a session's cache alive for up to 30 minutes between runs, when pi estimates it saves at least $0.05. It only runs for models whose entry in pi's catalog declares a cache lifetime. In pi 1.10 no OpenAI model does, so it does nothing here. [Part 2](/blog/2026/12/09/prompt-caching-part-2) shows it working on Claude.
 - **`notices.cacheMisses`** shows a notice when a response pays again for a large part of the cache, such as after a model switch or a long pause.
 
 <details>
 <summary><strong>With a ChatGPT sign-in, the numbers are different</strong></summary>
 
-Codex and pi can also sign in with a ChatGPT subscription instead of an API key. Requests then go to a different backend, `chatgpt.com/backend-api/codex`, and the cache behaves differently. I ran the same two prompts both ways:
+Codex and pi can also sign in with a ChatGPT subscription instead of an API key. Requests then go to a different backend, `chatgpt.com/backend-api/codex`, and the cache behaves differently. I ran the same two prompts both ways, with Codex 0.174 and pi 1.8:
 
 | Harness | Request | Input | Read |
 |---|---|---:|---:|
@@ -273,8 +275,47 @@ This is how a subscription works today, not how OpenAI's cache works, and a subs
 
 </details>
 
+# What OpenCode sends
+
+[OpenCode](https://opencode.ai) is another open-source coding agent. I recorded OpenCode 2.5.1 with its `openai` provider, `gpt-6-luna`, an API key and the same two prompts. Its first request, cut down:
+
+```json {3,5,10}
+{
+  "model": "gpt-6-luna",
+  "tools": [ "glob", "grep", "patch", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "execute" ],
+  "input": [
+    { "role": "developer", "content": "You are an AI agent running in OpenCode, … Today's date: Sat Dec 12 2026 … <env> Working directory: … </env> …" },
+    { "role": "user", "content": "What does median in stats.py do with an empty list?" }
+  ],
+  "text": { "verbosity": "low" },
+  "include": [ "reasoning.encrypted_content" ],
+  "prompt_cache_key": "ses_d941606b7ffeS6Ho8YPi81jTYc",
+  "store": false,
+  "stream": true
+}
+```
+
+- **The tools are in the `tools` field,** not in an `additional_tools` item as with Codex and pi.
+- **One developer message holds everything:** OpenCode's instructions, the installed skills, the date and the folder. It is about 6,900 tokens with the tools.
+- **No reasoning setting.** The request leaves `reasoning` out, so there is no effort to change.
+- **The key is the session id.** The same id goes in the `x-session-id` and `x-session-affinity` headers.
+- **A second request names the session.** It is under the 1,024-token minimum, so it is never cached.
+
+The same pattern followed:
+
+| Request | Input | Read | Written | Uncached |
+|---|---:|---:|---:|---:|
+| Turn 1 | 6,873 | 0 | 6,870 | 3 |
+| Turn 1, after a tool call | 6,954 | 6,870 | 81 | 3 |
+| Turn 1, after another tool call | 7,071 | 6,951 | 117 | 3 |
+| Turn 2, a new process | 7,134 | 7,068 | 63 | 3 |
+| Turn 2, after two tool calls | 7,308 | 7,131 | 174 | 3 |
+| Turn 2, after the edit | 7,551 | 7,305 | 243 | 3 |
+
+Two more requests in turn 2 went the same way. A new session in the same folder, with the same prompt, read nothing and wrote 6,870 tokens again. On Claude, the same harness in a new session read 11,033 tokens and wrote 86.
+
 # What it adds up to
 
-OpenAI's newer models cache much as Anthropic's do: prefixes that end at a breakpoint, a premium to write, a discount to read, and a few fallback positions to check. The difference is who places the breakpoint. Claude Code marks four itself. Codex and pi mark none and let implicit mode put one at the end of each request, which gives the same result: each request reads the last one and writes only what's new.
+OpenAI's newer models cache much as Anthropic's do: prefixes that end at a breakpoint, a premium to write, a discount to read, and a few fallback positions to check. The difference is who places the breakpoint. Claude Code marks four itself. Codex, pi and OpenCode mark none and let implicit mode put one at the end of each request, which gives the same result: each request reads the last one and writes only what's new.
 
-Both harnesses follow the same rules as Claude Code: the fixed part first, the environment after it, new tools and settings appended as items, nothing earlier rewritten. The one real difference is the key. Both set `prompt_cache_key` to the session, so on OpenAI every session writes its tools and system prompt again, where Claude Code reads them. And over a WebSocket, Codex sends less, but OpenAI still reads and bills the whole conversation.
+Codex and pi follow the same rules as Claude Code: the fixed part first, the environment after it, new tools and settings appended as items, nothing earlier rewritten. OpenCode keeps it simpler, with one developer message and nothing appended but the conversation. The one real difference from Claude Code is the key. All three set `prompt_cache_key` to the session, so on OpenAI every session writes its tools and system prompt again, where Claude Code reads them. And over a WebSocket, Codex sends less, but OpenAI still reads and bills the whole conversation.

@@ -18,11 +18,13 @@ An agent sends the model far more than the model sends back. Every turn sends th
 
 So most of an agent's bill is input, and most of that input is the same as on the previous turn. Prompt caching lets the provider keep the work it already did on that input instead of doing it again. That saves them compute, so they can charge much less for it: on most models, cached input costs 90% less or more.
 
-I wanted to understand it all the way down. This post is about what is actually being cached: what the model computes from your prompt, what a KV cache holds, how big it gets, and why only a prefix, the start of the prompt, can be reused. I follow one prompt through a small real model and look inside its cache. The code is in a [companion repo, prompt-cache-deepdive](https://github.com/manojlds/prompt-cache-deepdive).
+I wanted to understand it all the way down. This post is about what is actually being cached: what the model computes from your prompt, what a KV cache holds, how big it gets, why only a prefix, the start of the prompt, can be reused, and where providers keep it. I follow one prompt through a small real model and look inside its cache. The code is in a [companion repo, prompt-cache-deepdive](https://github.com/manojlds/prompt-cache-deepdive).
 
 # What the model does with your prompt
 
 A transformer turns your prompt into tokens, which are words and pieces of words, and runs them through a stack of layers. In each layer, every token is turned into three vectors, each a list of numbers: a query, a key and a value.
+
+<img src="/images/prompt-caching-tokens-layers.png" width="1400" alt="The prompt The cat sat on the mat is split into six tokens: The, cat, sat, on, the, mat. Each token goes down through a stack of layers, one after another: layer 1, layer 2, and so on to the last layer. In each layer, every token is turned into three lists of numbers: a query, a key and a value. What a layer gives back goes into the next layer." style="display:block;margin:0 auto;border-radius:12px;" />
 
 The names only make sense once you see the problem they solve. A word's meaning depends on the words around it. In "The cat sat on the mat because it", the model has to work out what "it" refers to: most likely the cat. So while it processes "it", it needs to pull in information from the right earlier words. The three vectors split that into three jobs:
 
@@ -32,7 +34,7 @@ The names only make sense once you see the problem they solve. A word's meaning 
 
 <img src="/images/prompt-caching-qkv.png" width="1400" alt="The sentence The cat sat on the mat because it. The token it makes a query: what do I refer to? The query is compared with the key of every earlier token. The matches become weights that add up to 1: 0.80 for cat, 0.12 for mat, and almost nothing for the rest. The token it then takes that weighted mix of the earlier tokens' values, so it now carries mostly cat." style="display:block;margin:0 auto;border-radius:12px;" />
 
-The query from "it" is compared with the key of every earlier token, and with its own. The comparison is a dot product, a score for how well the two match. The scores become weights that add up to 1, and "it" takes that weighted mix of everyone's values, so it comes out carrying mostly "cat". That is **attention**: the query against the keys decides who to listen to, and the values are what you hear.
+The query from "it" is compared with the key of every earlier token. The comparison is a dot product, a score for how well the two match. The scores become weights that add up to 1, and "it" takes that weighted mix of their values, so it comes out carrying mostly "cat". That is **attention**: the query against the keys decides who to listen to, and the values are what you hear.
 
 The labels and the weights in that example are mine, made up to show the idea. The model learns what goes into these vectors. It also runs several of these lookups side by side in each layer, called **heads**, each learning its own kind of lookup, and stacks dozens of layers on top of each other.
 
@@ -71,9 +73,9 @@ The model never sees text, only tokens: whole words, pieces of words or punctuat
 
 Here is what happens to one token on the way through the model. The model looks the token's number up in its **embedding table**, which has one row per token in the vocabulary, and gets back the token's **embedding**: a list of 576 numbers that describe it. That 576 is the model's **hidden size**, fixed when the model is designed; large models use thousands. Each of the 30 layers takes 576 numbers per token and gives back an updated 576.
 
-The first layer starts from the embeddings, which depend only on the token itself. Every layer above it starts from what the layer below gave back, and those numbers already carry something of the earlier tokens. So above the first layer, a token's query, key and value depend on everything before it. That matters later.
+The first layer starts from the embeddings, which depend only on the token itself. (Each layer also mixes the token's position into its query and key, so those depend on where the token sits as well.) Every layer above it starts from what the layer below gave back, and those numbers already carry something of the earlier tokens. So above the first layer, a token's query, key and value depend on everything before it. That matters later.
 
-Inside each layer, SmolLM2 has 9 heads: the attention lookup from the cat example runs 9 times side by side. Each head has its own learned weights, which turn the token's 576 numbers into that head's query, 64 numbers. Different weights ask different questions: one head might learn to find what a pronoun refers to, another the word just before, another the verb. Each head comes back with 64 numbers, and the 9 results joined together make 576 again (9 × 64). The number of heads and their size are fixed by the model's designers; training learns only the weights, and so what each head ends up looking for. (A layer does more than attention. I follow only the part the cache holds.)
+Inside each layer, SmolLM2 has 9 heads: the attention lookup from the cat example runs 9 times side by side. Each head has its own learned parameters, which turn the token's 576 numbers into that head's query, 64 numbers. Different parameters ask different questions: one head might learn to find what a pronoun refers to, another the word just before, another the verb. Each head comes back with 64 numbers, and the 9 results joined together make 576 again (9 × 64). The number of heads and their size are fixed by the model's designers; training learns only the parameters, and so what each head ends up looking for. (A layer does more than attention. I follow only the part the cache holds.)
 
 **The heads share keys and values.** In the plain design, every head also makes its own key and value. Keys and values are what get cached, so that would put 9 keys and 9 values per token in the cache, in every layer. SmolLM2 cuts that down by grouping the heads, a design called [grouped-query attention](https://arxiv.org/abs/2305.13245):
 
@@ -123,7 +125,7 @@ SmolLM2 stores each number in 2 bytes (16-bit precision, in a format called bflo
 - This prompt, 90 tokens: 23,040 × 90 = 2,073,600 bytes, about 2 MiB.
 - A long agent conversation, 100,000 tokens: 23,040 × 100,000 = 2.3 billion bytes, 2.1 GiB. SmolLM2 itself stops at 8,192 tokens, about 180 MiB; this is the same rate carried on to the lengths agents run at.
 
-The model's own weights, 134.5 million numbers at 2 bytes each, are about 270 MB. At that rate, the cache for one long conversation is eight times the size of the model that made it.
+The model's own weights, 134.5 million numbers at 2 bytes each, are about 270 MB. At that rate, the cache for one long conversation is more than eight times the size of the model that made it.
 
 This isn't just arithmetic. I ran the model in bfloat16, added up the sizes of the tensors (arrays of numbers) it actually kept for the prompt, and got exactly 2,073,600 bytes.
 
@@ -136,7 +138,7 @@ I ran only the system message, the first 72 tokens, and kept its keys and values
 1. **From scratch:** all 90 tokens, with no cache.
 2. **With the cache:** only the 18 tokens of the question, with the system message's keys and values read from the cache.
 
-The second run needs nothing special. Running a model on some tokens returns the keys and values it computed along with its answer, and the same call accepts keys and values from earlier tokens. So I ran the system message and kept what came back, then passed the model only the question's 18 tokens with those keys and values. It computed queries, keys and values for the 18 new tokens only, numbered them from position 72 on, and let each one's query read the 72 cached keys and values as if it had just computed them. A provider does the same, with a lookup in front: find a stored cache whose tokens match the start of your prompt, load it, and compute only the rest.
+The second run needs nothing special. Running a model on some tokens returns the keys and values it computed along with its answer, and the same call accepts keys and values from earlier tokens. So I ran the system message and kept what came back, then passed the model only the question's 18 tokens with those keys and values. It computed queries, keys and values for the 18 new tokens only, numbered them from position 72 on, and let each one's query read the 72 cached keys and values as if it had just computed them, along with those of the new tokens before it. A provider does the same, with a lookup in front: find a stored cache whose tokens match the start of your prompt, load it, and compute only the rest.
 
 Both runs ranked the same five words as the most likely first word of the answer, in the same order: "The", "When", "On", "I", "A". "The" came out at 61% in one run and 62% in the other. The raw scores differed slightly, by at most 0.4 on a scale that runs from −9 to 34: 16-bit numbers round a little differently when the same sum is done in a different order. Apart from that rounding, the two runs are the same computation, so the prediction didn't change. (What the model goes on to write can still vary when it samples, cached or not.) The second run did the work for 18 tokens instead of 90.
 
@@ -148,7 +150,7 @@ Did that make it faster? I timed both on a GPU (a Radeon RX 9070 XT, median of 5
 | 4,092 + 18 | 35.1 ms | 21.3 ms |
 | 8,112 + 18 | 75.5 ms | 27.8 ms |
 
-For this prompt, no. Every run here took 20 ms or more however few tokens it had, a fixed cost of running 30 layers at all, and a model this small computes 90 tokens in barely more. With about 4,000 tokens to skip, the cache saved about 40% of the time, and with 8,000, over 60%. Where the saving starts depends on the model and the hardware. A much larger model does far more work per token, so the work should outweigh the fixed cost sooner. These times are for one run of the model on the prompt, not a whole reply. In a real agent the system prompt and history are tens of thousands of tokens and each turn adds a few hundred, which is where the large savings come from.
+For this prompt, no. Every run here took 20 ms or more however few tokens it had, a fixed cost of running 30 layers at all, and a model this small computes 90 tokens in barely more. The cached run was even a little slower: at this size the difference is overhead and noise, not work saved. With about 4,000 tokens to skip, the cache saved about 40% of the time, and with 8,000, over 60%. Where the saving starts depends on the model and the hardware. A much larger model does far more work per token, so the work should outweigh the fixed cost sooner. These times are for one run of the model on the prompt, not a whole reply. In a real agent the system prompt and history are tens of thousands of tokens and each turn adds a few hundred, which is where the large savings come from.
 
 ## Changing one token changes everything after it
 
@@ -157,16 +159,16 @@ This is the part that explains every rule about prompt caching. Token 30 of the 
 <img src="/images/prompt-caching-kv-one-token-changed.png" width="1800" alt="A heatmap with token positions 0 to 89 across and layers 0 to 29 up. Everything left of position 30 is pale: unchanged in every layer. In layer 0, only position 30 is orange. In every layer above it, every position from 30 to the end is orange." style="display:block;margin:0 auto;border-radius:12px;" />
 
 - **Nothing before token 30 changed, in any layer.** A token only attends to itself and the tokens before it, so it cannot be affected by anything after it. That is why a cache works on a *prefix*: everything before the first difference is still valid.
-- **In layer 0, only token 30 changed.** The first layer computes keys and values from each token on its own.
+- **In layer 0, only token 30 changed.** The first layer computes keys and values from each token and its position, not from the tokens around it.
 - **In every layer above, every token from 30 on changed.** From layer 1 on, each token's keys and values carry a mix of what came before it. One changed token flows into everything after it.
 
-So you can't keep the cache for the part after a change, even when the text there is identical. One more run makes that concrete. I put a timestamp, `12:04`, on its own line at the start of the system message, where a harness might add the date. Every word after it is unchanged, just six tokens later:
+So you can't keep the cache for the part after a change, even when the text there is identical. One more run makes that concrete. I put a timestamp, `12:04`, on its own line at the start of the system message, where a harness, the program that builds an agent's requests, might add the date. Every word after it is unchanged, just six tokens later:
 
 <img src="/images/prompt-caching-kv-timestamp-prepended.png" width="1800" alt="A heatmap of the same prompt compared with the same prompt after a timestamp was added at the start of the system message, matched token for token. The first three positions, before the timestamp, are pale in every layer. Every position after them is orange in every layer: nothing after the timestamp can be reused." style="display:block;margin:0 auto;border-radius:12px;" />
 
 Only 3 of the 90 tokens kept valid keys and values: the `<|im_start|>`, `system` and newline before the timestamp. The words are the same, but each one now sits at a different position (the model encodes position into the keys) and has attended to the timestamp. Everything from the timestamp on had to be computed again. This is an easy way to break your own cache: a date, a request ID or a random order at the top of the prompt.
 
-The replaced token left every later token where it was, so the first layer stayed the same for them. The timestamp moved them all, so here even the first layer changed.
+The replaced token left every later token where it was, so the first layer stayed the same for them. The timestamp moved them all, so here even the first layer changed: its keys carry the position.
 
 # Where the cache lives
 
@@ -203,7 +205,7 @@ The cache system itself is not in the open-source release, but the design is pub
 That explains the shape of what providers offer:
 
 - **It is keyed on exact tokens, from the start.** Anthropic's docs say hits need "100 percent identical prompt segments".
-- **It lives in a particular place.** Your request has to reach a machine that holds your prefix, or can fetch it quickly, so providers route by a hash of the prompt's start, and sometimes by a key you give them.
+- **It lives in a particular place.** Your request has to reach a machine that holds your prefix, or can fetch it quickly, so providers route by a hash of the prompt's start, and sometimes by a cache key you give them.
 - **It doesn't last, or it costs more to keep.** In GPU memory an entry lasts minutes. Longer lifetimes mean a slower, larger tier, which is likely why longer lifetimes charge more to write. (That reason is my inference; providers don't explain their prices.)
 - **There is a minimum size**, from 512 to 4,096 tokens depending on the provider and model. A shorter prompt isn't cached at all, so the three tokens that survived the timestamp would earn nothing.
 
@@ -212,3 +214,5 @@ That explains the shape of what providers offer:
 A KV cache is the keys and values every layer computed for every token of your prompt. Reusing it gives the same prediction, it is large (22.5 KiB a token even for a tiny model, gigabytes for a long agent conversation on a real one), and it is only valid up to the first token that changes. The rules of prompt caching in the next parts follow from those three facts.
 
 Providers keep that cache by exact prefix, shrink it through model design, and move it down to cheaper memory and disk when it is not in use. That is why entries expire, and probably why keeping one longer costs more.
+
+[Part 2](/blog/2026/12/09/prompt-caching-part-2) looks at how Anthropic's API lets you ask for this, and how Claude Code builds its requests around it.

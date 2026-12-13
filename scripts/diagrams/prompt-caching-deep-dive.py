@@ -378,3 +378,43 @@ write("prompt-caching-compaction", 1520, 720, "What /compact sends",
       "instruction, which has no breakpoint. After compaction, the next request still reads the tools and system prompt, "
       "20,105 tokens, but the conversation is now a summary followed by the last answer and the new prompt, and the "
       "environment message is sent again after them, so it writes 13,874 tokens.", b)
+
+# 9. A prompt becomes tokens, and each layer gives every token a query, a key and a value
+b = ''
+TOK = ["The", "cat", "sat", "on", "the", "mat"]
+CX, CW, CG = 420, 140, 16
+b += box(30, 44, 330, 84, "“The cat sat on the mat”", "your prompt", sw=3)
+b += arrow("M360 86H408", "k", w=3)
+b += step(CX, 34, ["1. The prompt is split into tokens"], "start")
+for i, w_ in enumerate(TOK):
+    x = CX + i * (CW + CG)
+    b += f'<rect x="{x}" y="52" width="{CW}" height="68" rx="12" fill="#fff" stroke="{INK}" stroke-width="3"/>' + t(x + CW / 2, 95, w_, 26, INK, 700, "middle", True)
+PY = 180
+b += panel(30, PY, 1340, 470, "A stack of layers", "one after another")
+b += step(60, PY + 96, ["2. In each layer, every", "token is turned into", "three lists of numbers"], "start")
+LEG = [("q", "query", ACC, "#ffffff", ACC), ("k", "key", "#ffffff", INK, ACC), ("v", "value", "#d5ecee", INK, ACC)]
+for j, (s_, name, fill, tc, st) in enumerate(LEG):
+    y = PY + 192 + j * 48
+    b += f'<rect x="60" y="{y}" width="42" height="38" rx="8" fill="{fill}" stroke="{st}" stroke-width="3"/>' + t(81, y + 27, s_, 20, tc, 700, "middle", True)
+    b += t(116, y + 27, name, 21, INK, 700, "start")
+b += step(60, PY + 366, ["3. A layer's output goes", "into the next layer"], "start")
+ROWS = [(PY + 90, "layer 1"), (PY + 200, "layer 2"), (PY + 370, "last layer")]
+for r, (y, name) in enumerate(ROWS):
+    b += t(CX - 16, y + 40, name, 20, GREY, 700, "end")
+    for i in range(len(TOK)):
+        x = CX + i * (CW + CG)
+        for j, (s_, _, fill, tc, st) in enumerate(LEG):
+            cx = x + j * 49
+            b += f'<rect x="{cx}" y="{y}" width="42" height="62" rx="8" fill="{fill}" stroke="{st}" stroke-width="3"/>' + t(cx + 21, y + 39, s_, 20, tc, 700, "middle", True)
+        mid = x + CW / 2
+        if r == 0:
+            b += arrow(f"M{mid} 122V{y - 10}", "g", w=3)
+        elif r == 1:
+            b += arrow(f"M{mid} {ROWS[0][0] + 64}V{y - 10}", "g", w=3)
+        else:
+            b += t(mid, ROWS[1][0] + 108, "⋮", 30, GREY, 700)
+            b += arrow(f"M{mid} {y - 44}V{y - 10}", "g", w=3)
+write("prompt-caching-tokens-layers", 1400, 680, "A prompt becomes tokens, and every layer gives each token a query, a key and a value",
+      "The prompt The cat sat on the mat is split into six tokens: The, cat, sat, on, the, mat. The tokens go through a "
+      "stack of layers, one after another. In each layer, every token is turned into three lists of numbers: a query, a "
+      "key and a value. What a layer gives back goes into the next layer, down to the last one.", b)
