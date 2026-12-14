@@ -418,3 +418,27 @@ write("prompt-caching-tokens-layers", 1400, 680, "A prompt becomes tokens, and e
       "The prompt The cat sat on the mat is split into six tokens: The, cat, sat, on, the, mat. The tokens go through a "
       "stack of layers, one after another. In each layer, every token is turned into three lists of numbers: a query, a "
       "key and a value. What a layer gives back goes into the next layer, down to the last one.", b)
+
+# 10. The same request from two sessions through OpenCode Go: each session reads only what it wrote
+b = ''
+b += box(40, 110, 300, 120, "Session A", "the request, sent twice")
+b += box(40, 400, 300, 120, "Session B", "the same request, twice")
+b += box(500, 240, 330, 150, "OpenCode Go", "routes by x-opencode-session", stroke=ACC)
+b += arrow("M340 170H420Q440 170 440 190V280Q440 300 460 300H490", "k", w=4)
+b += arrow("M340 460H420Q440 460 440 440V350Q440 330 460 330H490", "k", w=4)
+b += panel(960, 60, 400, 230, "Where A's requests go", "")
+b += row(988, 128, 344, "first", "read 0 of 6,410", "done")
+b += row(988, 190, 344, "again", "read 6,400", "pending")
+b += panel(960, 350, 400, 230, "Where B's requests go", "")
+b += row(988, 418, 344, "first", "read 0 of 6,410", "done")
+b += row(988, 480, 344, "again", "read 6,400", "pending")
+b += arrow("M830 290H880Q900 290 900 270V195Q900 175 920 175H950", "c", w=4)
+b += arrow("M830 340H880Q900 340 900 360V445Q900 465 920 465H950", "c", w=4)
+b += step(40, 80, ["1. A sends a request no one has sent before"], "start")
+b += step(960, 32, ["2. Nothing to read, then all of it"], "start")
+b += step(40, 560, ["3. B sends the same bytes"], "start")
+b += step(960, 612, ["4. B reads nothing A wrote"], "start")
+write("prompt-caching-opencode-go-sessions", 1400, 640, "The same request from two sessions through OpenCode Go",
+      "Session A sends a new request twice through OpenCode Go, which routes by the x-opencode-session header. The first "
+      "time it reads 0 of 6,410 tokens from the cache, the second time 6,400. Session B then sends the same request twice "
+      "with a different session header. It reads 0 the first time and 6,400 the second: it reads nothing session A wrote.", b)

@@ -24,9 +24,9 @@ So does prompt caching still work when every request is written in Chat Completi
 
 The short answer:
 
-- **On OpenAI, yes, with nothing to do.** OpenAI caches every request on its own.
+- **On OpenAI, yes, with nothing to do.** OpenAI caches any request that is long enough on its own.
 - **On Claude, no, unless the request asks for it.** A plain Chat Completions request is cached by OpenAI and not by Anthropic. The app, or the gateway, has to add cache breakpoints.
-- **LiteLLM translates what it's given faithfully.** Breakpoints, thinking and reasoning all reach the provider intact.
+- **LiteLLM carries over what each provider needs.** Breakpoints reach Claude intact, and thinking and reasoning go back to both. Two of OpenAI's own cache settings make a Claude request fail.
 
 # The setup
 
@@ -34,7 +34,7 @@ The short answer:
 
 A script plays the app and sends Chat Completions requests to LiteLLM 1.113.0, running on my machine. Behind LiteLLM, a recorder saves every request it sends on, so we can see exactly what each provider received.
 
-The script sends one conversation, the way an agent would: a long system prompt (about 11,000 words), a question, a few tool calls with their results, and a second question. That's five requests, each one the previous request plus the new messages.
+The script sends one conversation, the way an agent would: a long system prompt (about 11,000 words), a question, a few tool calls with their results, and a second question. That's five requests, each one the previous request plus the new messages. The conversation is scripted: the tool calls and their results are written into it, not chosen by the model. Every request has tools, and reasoning at a low setting, as an agent's would. On OpenAI that setting turns reasoning on. On Claude, thinking stayed off in these runs, and a later section turns it on.
 
 The script runs this conversation three ways on each model:
 
@@ -66,17 +66,9 @@ Claude read nothing, on every request. Each one paid full price for the whole co
 
 ## key
 
-| Request | GPT-6 Luna | GPT-5.6 Luna | GPT-5.4 mini | Claude Haiku 5.5 |
-|---|---:|---:|---:|---:|
-| 1. Question | 0 of 11,280 | 0 of 11,280 | 0 of 11,280 | error |
-| 2. After a tool call | 11,277 of 11,559 | 11,277 of 11,559 | 11,136 of 11,559 | – |
-| 3. After another | 11,556 of 11,838 | 11,556 of 11,838 | 11,392 of 11,838 | – |
-| 4. Second question | 11,835 of 12,053 | 11,835 of 12,053 | 11,776 of 12,053 | – |
-| 5. After a tool call | 12,050 of 12,332 | 12,050 of 12,332 | 11,904 of 12,332 | – |
+On OpenAI, the key changed nothing: every cell matched plain to within two tokens.
 
-On OpenAI, the key changed nothing: the same numbers as plain.
-
-On Claude, the first request failed, so the conversation stopped there. LiteLLM refused it: "anthropic does not support parameters: ['prompt_cache_key']". With LiteLLM's `drop_params` setting on, it removes the key instead, and the request is just a plain one: 0 read.
+On Claude, the first request failed, so the conversation stopped there. LiteLLM refused it: "anthropic does not support parameters: ['prompt_cache_key']". With LiteLLM's `drop_params` setting on, which drops settings a provider doesn't support, it removes the key instead, and the request is just a plain one: 0 read.
 
 ## breakpoints
 
@@ -92,20 +84,15 @@ OpenAI gave the same numbers again. Claude now cached like OpenAI.
 
 By LiteLLM's own cost tracking, the five plain Claude requests cost $0.0084, and the five with breakpoints $0.0029. The longer the conversation, the bigger the gap.
 
-## In short
-
-- **On OpenAI, all three ways cached the same.** The cache settings made no difference.
-- **On Claude, only breakpoints cached.** Plain read nothing, and the key broke the requests.
-
 # Why the providers differ
 
 The two providers decide what to cache in different ways.
 
 **Anthropic caches only up to a breakpoint.** A breakpoint is a `cache_control` field on a block of the request. Anthropic caches everything up to that block. A request without one isn't cached at all. Part 2 showed Claude Code setting four of them.
 
-**OpenAI places the breakpoint for you.** From GPT-5.6 on, OpenAI also caches up to breakpoints, and by default it puts one at the end of each request itself. This is called implicit mode. Older models cache at fixed intervals instead. Either way, a plain request is cached.
+**OpenAI places the breakpoint for you.** From GPT-5.6 on, OpenAI also caches up to breakpoints, and by default it puts one at the end of the latest message itself. This is called implicit mode. Older models cache at fixed intervals instead. Either way, a plain request is cached.
 
-OpenAI has a few cache settings, and Chat Completions accepts all of them, as Responses does:
+OpenAI has a few cache settings, and Chat Completions accepts them too:
 
 | Setting | What it does |
 |---|---|
@@ -120,7 +107,7 @@ None of these is needed for caching to work, as the results above show.
 
 # From the script to the provider
 
-LiteLLM doesn't pass the script's request on as it is. It rewrites it into each provider's own format. Here is how each part of the script's request came out at each provider, taken from the recorder:
+LiteLLM doesn't pass the script's request on as it is. It rewrites it into each provider's own format. Here is how each part of the script's request came out at each provider, taken from the recorder. OpenAI received a Responses API request, not a Chat Completions one. A section below says why.
 
 | The script sent (Chat Completions) | Anthropic received | OpenAI received |
 |---|---|---|
@@ -135,16 +122,16 @@ LiteLLM doesn't pass the script's request on as it is. It rewrites it into each 
 | OpenAI's own breakpoint, `prompt_cache_breakpoint` | **turned into** `cache_control` on the same text | **kept** |
 | `prompt_cache_options` (for OpenAI's explicit mode) | **passed on, and refused** by Anthropic | **kept** |
 
-The bold rows are the ones that matter for caching:
+The rows with bold cells are the ones that matter for caching:
 
 - **Anthropic got both breakpoints,** each on the same text the script put it on. That's why the breakpoints version cached on Claude.
-- **OpenAI got no breakpoints.** It didn't need them: it placed its own at the end of each request, as in the plain version.
+- **OpenAI got no breakpoints.** It didn't need them: it placed its own at the end of the latest message, as in the plain version.
 - **The key reached only OpenAI.** Anthropic has no such field, so LiteLLM refused the request rather than send it.
-- **OpenAI's own breakpoint works on both.** The last two rows come from a separate test that sent OpenAI's explicit-mode fields instead of `cache_control`. LiteLLM passed them to OpenAI unchanged, and turned the breakpoint into a `cache_control` breakpoint for Claude, which then cached. But it also passed `prompt_cache_options` on to Anthropic, which rejected the request, even with `drop_params` on. The breakpoint on its own worked.
+- **OpenAI's own breakpoint reaches Claude, but its options don't.** The last two rows come from a separate test that sent OpenAI's explicit-mode fields instead of `cache_control`. LiteLLM passed both to OpenAI unchanged. For Claude it turned the breakpoint into `cache_control`, but it also passed `prompt_cache_options` on, and Anthropic rejected the request, even with `drop_params` on. Without `prompt_cache_options`, the request went through and Claude cached.
 
-## Request 2, in full
+## Request 2, cut down
 
-The script sent this to LiteLLM in the breakpoints version. The two highlighted lines carry the breakpoints:
+The script sent this to LiteLLM in the breakpoints version. The tools and the long text are left out. The two highlighted lines carry the breakpoints. On the system and tool messages, `content` is a list of text blocks and not a plain string, so that `cache_control` has a block to sit on:
 
 ```json {4,7}
 {
@@ -154,7 +141,8 @@ The script sent this to LiteLLM in the breakpoints version. The two highlighted 
     { "role": "user", "content": "Question 1. …" },
     { "role": "assistant", "tool_calls": [{ "id": "call_1", "type": "function", "function": { "name": "read_notes", "arguments": "{\"page\":1}" } }] },
     { "role": "tool", "tool_call_id": "call_1", "content": [{ "type": "text", "text": "…", "cache_control": { "type": "ephemeral" } }] }
-  ]
+  ],
+  "reasoning_effort": "low"
 }
 ```
 
@@ -189,13 +177,13 @@ OpenAI received this. The breakpoints are gone:
 }
 ```
 
-On the next request, the script moves its second breakpoint to the new last message, and the first stays on the system prompt. That's the pattern Part 2 found in Claude Code: a fixed breakpoint and a moving one.
+On the next request, the script moves its second breakpoint to the new last message, and the first stays on the system prompt. That's the pattern Part 2 found in Claude Code, in its simplest form: a fixed breakpoint and a moving one.
 
 ## Why OpenAI got a Responses request
 
 The script called Chat Completions, but OpenAI received a Responses API request. LiteLLM switched APIs on the way, and turned each answer back into a Chat Completions reply, so the app never sees it.
 
-It did this because of the reasoning. These OpenAI requests had tools and reasoning on, at a low setting, as an agent's would. (The Claude requests in the tables above had thinking off; the thinking section below turns it on.) OpenAI's Chat Completions doesn't accept that mix on newer models: its docs say `gpt-6-luna` takes tools there only with reasoning off. LiteLLM's code applies this from GPT-5.4 on.
+It did this because of the reasoning. These OpenAI requests had tools and reasoning on. OpenAI's Chat Completions doesn't accept that mix on newer models: its docs say `gpt-6-luna` takes tools there only with reasoning off. LiteLLM's code applies this from GPT-5.4 on.
 
 With reasoning off, LiteLLM kept the request on Chat Completions. Then the breakpoints reached OpenAI unchanged, and OpenAI ignored them. The cache behaved the same either way, so breakpoints do no harm on OpenAI.
 
@@ -233,22 +221,22 @@ When a model thinks before answering, both providers want that thinking sent bac
 
 If the app sends that message back as it came, LiteLLM turns the field back into the provider's own format. I tested it with a second script, [`experiments/litellm-chat-live.mjs`](https://github.com/manojlds/prompt-cache-deepdive/blob/main/experiments/litellm-chat-live.mjs), which runs a real tool loop with Claude Sonnet 5.5 thinking at medium effort:
 
-| Request | Input | Read | Thinking |
+| Request | Input | Read | Thinking in the reply |
 |---|---:|---:|---:|
 | 1. Read pages 1 and 2 | 15,830 | 0 | 0 |
 | 2. After the tool calls | 16,684 | 15,826 | 1,822 |
 | 3. Read page 3 | 18,616 | 16,682 | 0 |
 | 4. After the tool call | 19,036 | 18,612 | 717 |
 
-The thinking reached Anthropic intact, encrypted signature and all, and each request read all of the one before. GPT-6 Luna's reasoning went back the same way.
+The model thought only before its two answers, not before calling a tool. The thinking reached Anthropic intact, encrypted signature and all, and each request read all of the one before. GPT-6 Luna's reasoning went back the same way.
 
-Many apps keep only an assistant message's standard fields, `role`, `content` and `tool_calls`, and so drop the thinking. I tried that too. The cache still worked, because the thinking was never part of an earlier request, so nothing earlier changed. But the model no longer saw its own earlier reasoning, and that can make its answers worse.
+Many apps keep only an assistant message's standard fields, `role`, `content` and `tool_calls`, and so drop the thinking. I tried that too. The cache still worked. Part 2 showed that removing a thinking block from an earlier request breaks the prefix, but here the thinking was dropped from the start, so it was never part of a request and nothing earlier changed. The cost is that the model no longer sees its own earlier reasoning, and that can make its answers worse. One case I didn't test: thinking that comes before a tool call in the same turn, which Anthropic expects back.
 
 # Harnesses through LiteLLM
 
 A harness can use LiteLLM too. I pointed Codex and pi at it, with the same prompts as Part 3. Here LiteLLM had little to translate, because both already speak OpenAI's Responses API:
 
-- **The requests reached OpenAI unchanged,** apart from the harnesses' own headers, which LiteLLM drops. The cache doesn't use them.
+- **The requests reached OpenAI unchanged,** apart from the harnesses' own headers, which LiteLLM drops. On the API the cache doesn't use them: it goes by `prompt_cache_key`, which is in the body.
 - **Codex's WebSocket connection worked.** LiteLLM opened its own to OpenAI.
 - **The cache matched the direct runs.** Each request read everything the one before wrote.
 
@@ -256,10 +244,12 @@ A harness can use LiteLLM too. I pointed Codex and pi at it, with the same promp
 
 A gateway gives every provider one request format, but the providers still cache in their own ways. The same plain Chat Completions request is cached by OpenAI and not by Anthropic, and the gateway can't change that on its own.
 
-If your app reaches Claude through a gateway, check that its requests carry cache breakpoints: on the system prompt, and on the last message. Add them in the app, or have the gateway add them. On OpenAI they're harmless, so the same requests can go to either. A `prompt_cache_key` alone isn't enough: Claude doesn't use it.
+If your app reaches Claude through a gateway, check that its requests carry cache breakpoints: on the system prompt, and on the last message. Add them in the app, or have the gateway add them. On OpenAI they're harmless, so the same requests can go to either. A `prompt_cache_key` alone isn't enough: Claude doesn't use it, and LiteLLM refuses it unless `drop_params` is on.
 
 To check any other gateway, put a recorder behind it and look at what reaches the provider:
 
 - Are the cache breakpoints where the provider expects them?
 - Does thinking and reasoning go back intact?
 - Does the provider report reading from the cache on the second request?
+
+[Part 5](/blog/2026/12/14/prompt-caching-part-5) looks at a third provider, DeepSeek, and its own harness.

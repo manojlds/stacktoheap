@@ -1,0 +1,158 @@
+---
+title: "Prompt Caching, Part 5: DeepSeek and its Harness"
+excerpt: "What DeepSeek's own coding harness, dsh, sends to DeepSeek V4.1 Flash, recorded through a proxy: no cache settings at all, a cache read in steps of 128 tokens, and a new session that reads almost nothing because of how the requests are routed."
+date: 2026-12-14
+reading_time: 9 mins
+categories: [ai, developer-tools]
+tags: [prompt-caching, deepseek, dsh, opencode, agents]
+hero_image: /images/prompt-caching-deep-dive-hero.png
+series:
+  name: "Prompt Caching Deep Dive"
+  part: 5
+comments: true
+draft: false
+---
+
+
+[Part 2](/blog/2026/12/09/prompt-caching-part-2) and [Part 3](/blog/2026/12/09/prompt-caching-part-3) recorded what coding harnesses send to Anthropic and OpenAI. DeepSeek now has a harness of its own too: [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), or `dsh`. This part does the same for it.
+
+DeepSeek's cache is the simplest of the three to use. There is nothing to mark and no key to set. That makes it a good place to see what is left when the settings are gone: the prefix rule from [Part 1](/blog/2026/12/08/prompt-caching-part-1), and the question of which machine holds the cache.
+
+One thing to know before the numbers. I ran `dsh` 0.3.0-rc.2 with DeepSeek V4.1 Flash (the 1017 release), and I reached the model through [OpenCode Go](https://opencode.ai/docs/console/go/), a subscription that serves it, not through DeepSeek's own API. So the numbers below are the model as OpenCode Go serves it. What DeepSeek's own API does, I take from its docs and say so.
+
+# How DeepSeek caches
+
+DeepSeek's [docs](https://api-docs.deepseek.com/guides/kv_cache) call it context caching, and describe it in a few lines:
+
+- **It is on for every request.** Each request "will trigger the construction of a hard disk cache". You don't mark anything.
+- **A later request reads it if it starts the same way.** Entries are made at the end of a request and, for long requests, at "fixed token intervals". The docs don't say how long an interval is.
+- **Reading is cheap and writing is free.** On `deepseek-flash`, a cached token costs $0.006 per million at peak hours, against $0.30 for a fresh one. That is 2% of the input price. No price is listed for writing.
+- **Entries last "a few hours to a few days".** There is no lifetime to choose.
+
+The cache is on disk, not in a GPU's memory. Part 1 covered where a cache of that size has to live.
+
+# What dsh sends
+
+I recorded `dsh` with the same proxy as in the earlier parts, [`proxy/record.mjs`](https://github.com/manojlds/prompt-cache-deepdive/blob/main/proxy/record.mjs), using its `headless` profile and the same two prompts in the same small project. Its first request, cut down:
+
+```json
+{
+  "model": "deepseek-v4.1-flash",
+  "messages": [
+    { "role": "system", "content": "You are an AI agent powered by DeepSeek Harness. …" },
+    { "role": "user", "content": [{ "type": "text",
+        "text": "What does median in stats.py do with an empty list?" }] },
+    { "role": "user", "content": [{ "type": "text",
+        "text": "<system-reminder>\n…Current working directory: \"/home/me/project\". …" }] },
+    { "role": "user", "content": [{ "type": "text",
+        "text": "<system-reminder>\n…The following skills are available in this session: …" }] }
+  ],
+  "tools": [ "apply_patch", "bash", "edit", "glob", "grep", "read", "subagent", "write", "… 15 more" ],
+  "stream": true,
+  "max_tokens": 384000
+}
+```
+
+- **It is a Chat Completions request,** the older OpenAI format from Parts 3 and 4.
+- **There are no cache settings.** No `cache_control`, no `prompt_cache_key`, nothing in the body about caching.
+- **The system prompt is fixed.** It is a little over 900 tokens, with no date and no folder in it.
+- **The folder comes after your prompt.** The session's details (the folder, the file permissions, the agent's name) and the list of skills are two more `user` messages, wrapped in `<system-reminder>` tags. The request has no date anywhere.
+- **Thinking goes back as text.** Each assistant message in later requests carries the model's reasoning in a `reasoning_content` field.
+- **A second, small request names the session.** It is 171 tokens and read nothing from the cache in any of my sessions.
+
+The requests are built by `pi-ai`, the library behind pi, which `dsh` uses to talk to models. Its default route is DeepSeek's own API. I pointed it at OpenCode Go. For OpenCode Go, that library also adds one header, `x-opencode-session`, set to the session's id. It matters below.
+
+The whole request is about 6,400 tokens. To find out how the model sees it, I changed one part at a time and looked at how much of the request was still read from the cache (the script is [`experiments/opencode-go-probe.mjs`](https://github.com/manojlds/prompt-cache-deepdive/blob/main/experiments/opencode-go-probe.mjs)):
+
+| What changed | Read from the cache |
+|---|---:|
+| nothing | 6,400 of 6,410 |
+| the last message | 6,016 of 6,060 |
+| your prompt | 5,760 of 6,406 |
+| the description of the last tool | 5,632 of 6,416 |
+| the description of the first tool | 896 of 6,416 |
+
+So the model reads the system prompt first, then the 23 tools, about 4,800 tokens of them, then the messages. A change to any tool costs everything after the system prompt. This is the same rule as in Part 1: the cache holds up to the first token that changes.
+
+# Turn by turn
+
+Here are the two turns. The second ran in a new process that resumed the session.
+
+| Request | Input | Read | Not read |
+|---|---:|---:|---:|
+| Turn 1 | 6,403 | 0 | 6,403 |
+| Turn 1, after a tool call | 6,466 | 6,400 | 66 |
+| Turn 1, after another | 6,673 | 6,400 | 273 |
+| Turn 1, after a third | 6,871 | 6,656 | 215 |
+| Turn 2, a new process | 7,385 | 6,784 | 601 |
+| Turn 2, after a tool call | 7,623 | 7,296 | 327 |
+| Turn 2, after another | 7,857 | 7,552 | 305 |
+| Turn 2, after a third | 8,109 | 7,808 | 301 |
+
+Each request read the input of the request before it, rounded down to a multiple of 128:
+
+- **The steps are 128 tokens.** Every number in the Read column is a multiple of 128, and so is every one in the table above. Older OpenAI models report their reads in the same steps.
+- **A reply isn't cached until it is sent back.** The second request's input was 6,466 tokens, and the third read 6,400, not the 6,528 that the second request and its reply came to. The cache covers what a request sent. What the model wrote is paid for as fresh input once, on the next request.
+
+On Anthropic and on OpenAI's newer models, a request leaves two to four tokens unread. Here it leaves a few hundred. At these prices it hardly matters: the eight requests sent 57,387 tokens of input and paid about what 9,500 fresh tokens cost.
+
+For turn 2 I changed the permission settings on the command line, which changes the session details. `dsh` didn't edit the earlier message. It added a new `<system-reminder>` after the new prompt, saying that it replaces the earlier one. It is the same habit Part 2 found in Claude Code: append, don't rewrite.
+
+# A new session
+
+I started new sessions in the same folder:
+
+| New session | Input | Read |
+|---|---:|---:|
+| The same prompt, so the same request, byte for byte | 6,403 | 512 |
+| A different prompt | 6,403 | 0 |
+
+The first of these is the surprising one. Its request was identical to one sent minutes before, and it read 512 tokens of 6,403. After that first request, each session cached normally, as in the table above.
+
+The only thing that differed was the `x-opencode-session` header. So I sent one new request several times with the probe script, changing only that header:
+
+<img src="/images/prompt-caching-opencode-go-sessions.png" width="1400" alt="Session A sends a new request twice through OpenCode Go, which routes by the x-opencode-session header. The first time it reads 0 of 6,410 tokens from the cache, the second time 6,400. Session B then sends the same request twice with a different session header. It reads 0 the first time and 6,400 the second: it reads nothing session A wrote." style="display:block;margin:0 auto;border-radius:12px;" />
+
+| Request | Session header | Read |
+|---|---|---:|
+| A new request | A | 0 of 6,410 |
+| The same again | A | 6,400 |
+| The same again | B | **0** |
+| The same again | B | 6,400 |
+| The same again | none | refused |
+
+Without the header, OpenCode Go refused the request: "Request is missing x-opencode-session and cannot be routed efficiently". So the header decides where a request goes, and a request reads only what was written there. This is not a rule about keys, as on OpenAI. It is Part 1's point about where the cache lives: the keys and values sit on particular machines, and a request has to reach the machine that holds them.
+
+Two things I can't tell from outside:
+
+- **Why 512.** The first 512 tokens are inside `dsh`'s system prompt, which is the same for everyone who uses it. My guess is that the request landed where some other session had already written that much. I can't confirm it.
+- **What DeepSeek's own API does.** DeepSeek's write-ups describe one cache on a shared storage cluster, not in each machine's memory. I didn't have a DeepSeek key to test whether a new `dsh` session reads the tools and system prompt there.
+
+Either way, on this route a new session writes its 6,400 tokens again, as a Codex session does on OpenAI. Writing is free here, so what it costs is one request at the full input price.
+
+# How long it lasts
+
+There is no lifetime to set, so I measured one. A second script, [`experiments/opencode-go-ttl.mjs`](https://github.com/manojlds/prompt-cache-deepdive/blob/main/experiments/opencode-go-ttl.mjs), sent one request and then the same request again after a wait, in one session:
+
+| Sent | Read |
+|---|---:|
+| first | 0 of 6,413 |
+| 5 seconds later | 6,400 |
+| 5 minutes later | 6,400 |
+| 20 minutes after that | 6,400 |
+
+A 20-minute pause didn't lose the cache. On Anthropic's default lifetime of 5 minutes it would have, which is why Part 2's harnesses pay for a longer one or keep the cache warm. I didn't wait longer, so this is a lower bound, and it is OpenCode Go's lifetime, not necessarily DeepSeek's "a few hours to a few days".
+
+# What it adds up to
+
+DeepSeek takes the settings away and the same rule is left. Nothing in `dsh`'s request mentions a cache, and it is cached because of how the request is built: a fixed system prompt, then the tools, then the conversation, with the folder and anything else that can change sent as messages after it.
+
+| | Anthropic | OpenAI, GPT-5.6 and later | DeepSeek V4.1 Flash, on OpenCode Go |
+|---|---|---|---|
+| Who decides where a cached prefix ends | you, with breakpoints | OpenAI, at the end of the latest message, or you | the provider, every 128 tokens |
+| Writing | 1.25× the input price, or 2× for an hour | 1.25×, or 2.5× for 12 hours | free |
+| Reading | 0.1× | 0.1× | 0.02× |
+| What a new session reads | the tools and system prompt, if they match | nothing, with a key per session | almost nothing, with routing per session |
+| Left unread on each request | 2 to 4 tokens | 3 tokens | the last reply, and up to 127 tokens more |
+
+That is the end of the series. Part 1 showed that a cache holds the keys and values of a prefix, and stops being valid at the first token that changes. The other four parts were that rule seen from outside. Each harness, provider and gateway either keeps the start of the request the same and reaches the machine that holds it, or pays to compute it again. The provider's usage numbers tell you which one happened.
