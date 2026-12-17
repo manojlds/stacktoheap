@@ -22,9 +22,9 @@ I wanted to understand it all the way down. This post is about what is actually 
 
 # What the model does with your prompt
 
-A transformer turns your prompt into tokens, which are words and pieces of words, and runs them through a stack of layers. In each layer, every token is turned into three vectors, each a list of numbers: a query, a key and a value.
+A transformer turns your prompt into tokens, which are words and pieces of words, and runs them through a stack of layers. Each token carries one list of numbers down through the layers, its **hidden state**. In each layer, three more lists of numbers, or vectors, are made from it: a query, a key and a value.
 
-<img src="/images/prompt-caching-tokens-layers.png" width="1400" alt="The prompt The cat sat on the mat is split into six tokens: The, cat, sat, on, the, mat. Each token goes down through a stack of layers, one after another: layer 1, layer 2, and so on to the last layer. In each layer, every token is turned into three lists of numbers: a query, a key and a value. What a layer gives back goes into the next layer." style="display:block;margin:0 auto;border-radius:12px;" />
+<img src="/images/prompt-caching-tokens-layers.png" width="1400" alt="The prompt The cat sat on the mat is split into six tokens: The, cat, sat, on, the, mat. Each token carries a hidden state, one list of numbers, down through a stack of layers: layer 1, layer 2, and so on to the last layer. In each layer, a query, a key and a value are made from the token's hidden state. They stay in that layer. Only the hidden state goes on to the next layer." style="display:block;margin:0 auto;border-radius:12px;" />
 
 The names only make sense once you see the problem they solve. A word's meaning depends on the words around it. In "The cat sat on the mat because it", the model has to work out what "it" refers to: most likely the cat. So while it processes "it", it needs to pull in information from the right earlier words. The three vectors split that into three jobs:
 
@@ -37,6 +37,16 @@ The names only make sense once you see the problem they solve. A word's meaning 
 The query from "it" is compared with the key of every earlier token. The comparison is a dot product, a score for how well the two match. The scores become weights that add up to 1, and "it" takes that weighted mix of their values, so it comes out carrying mostly "cat". That is **attention**: the query against the keys decides who to listen to, and the values are what you hear.
 
 The labels and the weights in that example are mine, made up to show the idea. The model learns what goes into these vectors. It also runs several of these lookups side by side in each layer, called **heads**, each learning its own kind of lookup, and stacks dozens of layers on top of each other.
+
+A token's key and value don't belong to the word. The model has no table with one key and one value per word. Each layer makes them from the token's hidden state, using weights of its own, and the hidden state changes on the way down: whatever a token took from the earlier tokens in one layer is added to its hidden state before the next layer. The query, key and value themselves are used inside their layer and go no further. Only the hidden state moves on.
+
+Take "it" at the end of two different prompts. Going into the first layer, its hidden state holds only the token, so its key and value there are the same in both. Going into the second, it already holds what "it" took from the words before it, mostly "cat" in one prompt and mostly "bug" in the other. From that layer on, the hidden state is different, and so are the key and value made from it.
+
+<img src="/images/prompt-caching-same-word.png" width="1400" alt="The token it ends two prompts: The cat sat on the mat because it, and The bug was in the parser so it. Going into layer 1, the hidden state of it is only the token, and its key and value are the same in both prompts. In layer 1, it looks back and adds what it took: mostly cat in the first prompt, mostly bug in the second. So going into layer 2 the hidden state is different, and so are the key and value made from it. Each later layer adds more of its own sentence, and by the last layer the two are very different." style="display:block;margin:0 auto;border-radius:12px;" />
+
+*The labels show the idea, not measured amounts.*
+
+So a key and a value belong to a token after one exact start of a prompt, and that is why a cache can only be reused when the start is the same. It works the other way too: a token only looks back, so nothing that comes after it can change its key and value.
 
 What matters for caching is who needs what later. A token's key and value are read by every token that comes after it: "cat"'s are read at "it", again at every word the model writes after that, and in every later turn of the conversation. A token's query is used once, while that token itself is being computed, and never again. So a model keeps keys and values and throws queries away. That is why it is called the KV cache, and why there is no Q in it.
 
@@ -71,9 +81,9 @@ The model never sees text, only tokens: whole words, pieces of words or punctuat
 
 ## What prefill keeps for each token
 
-Here is what happens to one token on the way through the model. The model looks the token's number up in its **embedding table**, which has one row per token in the vocabulary, and gets back the token's **embedding**: a list of 576 numbers that describe it. That 576 is the model's **hidden size**, fixed when the model is designed; large models use thousands. Each of the 30 layers takes 576 numbers per token and gives back an updated 576.
+Here is what happens to one token on the way through the model. The model looks the token's number up in its **embedding table**, which has one row per token in the vocabulary, and gets back the token's **embedding**: a list of 576 numbers that describe it. That 576 is the model's **hidden size**, fixed when the model is designed; large models use thousands. Those 576 numbers are the token's first hidden state. Each of the 30 layers takes 576 numbers per token and gives back an updated 576.
 
-The first layer starts from the embeddings, which depend only on the token itself. (Each layer also mixes the token's position into its query and key, so those depend on where the token sits as well.) Every layer above it starts from what the layer below gave back, and those numbers already carry something of the earlier tokens. So above the first layer, a token's query, key and value depend on everything before it. That matters later.
+The first layer starts from the embeddings, which depend only on the token itself. (Each layer also mixes the token's position into its query and key, so those depend on where the token sits as well.) Every layer above it starts from the hidden state the layer below gave back, which already carries something of the earlier tokens. So above the first layer, a token's query, key and value depend on everything before it. That matters later.
 
 Inside each layer, SmolLM2 has 9 heads: the attention lookup from the cat example runs 9 times side by side. Each head has its own learned parameters, which turn the token's 576 numbers into that head's query, 64 numbers. Different parameters ask different questions: one head might learn to find what a pronoun refers to, another the word just before, another the verb. Each head comes back with 64 numbers, and the 9 results joined together make 576 again (9 × 64). The number of heads and their size are fixed by the model's designers; training learns only the parameters, and so what each head ends up looking for. (A layer does more than attention. I follow only the part the cache holds.)
 

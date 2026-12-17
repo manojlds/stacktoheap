@@ -391,33 +391,36 @@ for i, w_ in enumerate(TOK):
     b += f'<rect x="{x}" y="52" width="{CW}" height="68" rx="12" fill="#fff" stroke="{INK}" stroke-width="3"/>' + t(x + CW / 2, 95, w_, 26, INK, 700, "middle", True)
 PY = 180
 b += panel(30, PY, 1340, 470, "A stack of layers", "one after another")
-b += step(60, PY + 96, ["2. In each layer, every", "token is turned into", "three lists of numbers"], "start")
-LEG = [("q", "query", ACC, "#ffffff", ACC), ("k", "key", "#ffffff", INK, ACC), ("v", "value", "#d5ecee", INK, ACC)]
+b += step(60, PY + 96, ["2. Each token carries", "a hidden state down", "the layers"], "start")
+LEG = [("h", "hidden state", INK, "#ffffff", INK), ("q", "query", ACC, "#ffffff", ACC), ("k", "key", "#ffffff", INK, ACC), ("v", "value", "#d5ecee", INK, ACC)]
 for j, (s_, name, fill, tc, st) in enumerate(LEG):
-    y = PY + 192 + j * 48
-    b += f'<rect x="60" y="{y}" width="42" height="38" rx="8" fill="{fill}" stroke="{st}" stroke-width="3"/>' + t(81, y + 27, s_, 20, tc, 700, "middle", True)
-    b += t(116, y + 27, name, 21, INK, 700, "start")
-b += step(60, PY + 366, ["3. A layer's output goes", "into the next layer"], "start")
+    y = PY + 182 + j * 46
+    b += f'<rect x="60" y="{y}" width="38" height="36" rx="8" fill="{fill}" stroke="{st}" stroke-width="3"/>' + t(79, y + 25, s_, 19, tc, 700, "middle", True)
+    b += t(112, y + 26, name, 21, INK, 700, "start")
+b += step(60, PY + 400, ["3. Each layer makes", "q, k and v from it.", "They stay there."], "start")
 ROWS = [(PY + 90, "layer 1"), (PY + 200, "layer 2"), (PY + 370, "last layer")]
 for r, (y, name) in enumerate(ROWS):
     b += t(CX - 16, y + 40, name, 20, GREY, 700, "end")
     for i in range(len(TOK)):
         x = CX + i * (CW + CG)
-        for j, (s_, _, fill, tc, st) in enumerate(LEG):
-            cx = x + j * 49
-            b += f'<rect x="{cx}" y="{y}" width="42" height="62" rx="8" fill="{fill}" stroke="{st}" stroke-width="3"/>' + t(cx + 21, y + 39, s_, 20, tc, 700, "middle", True)
-        mid = x + CW / 2
+        hx = x + 16
+        b += f'<rect x="{x}" y="{y}" width="32" height="62" rx="8" fill="{INK}"/>' + t(hx, y + 38, "h", 19, "#ffffff", 700, "middle", True)
+        b += f'<path d="M{x + 32} {y + 31}H{x + 44}" stroke="{ACC}" stroke-width="3"/>'
+        for j, (s_, _, fill, tc, st) in enumerate(LEG[1:]):
+            cx = x + 44 + j * 33
+            b += f'<rect x="{cx}" y="{y + 8}" width="29" height="46" rx="7" fill="{fill}" stroke="{st}" stroke-width="2.5"/>' + t(cx + 14.5, y + 37, s_, 18, tc, 700, "middle", True)
         if r == 0:
-            b += arrow(f"M{mid} 122V{y - 10}", "g", w=3)
+            b += arrow(f"M{hx} 122V{y - 10}", "k", w=3)
         elif r == 1:
-            b += arrow(f"M{mid} {ROWS[0][0] + 64}V{y - 10}", "g", w=3)
+            b += arrow(f"M{hx} {ROWS[0][0] + 64}V{y - 10}", "k", w=3)
         else:
-            b += t(mid, ROWS[1][0] + 108, "⋮", 30, GREY, 700)
-            b += arrow(f"M{mid} {y - 44}V{y - 10}", "g", w=3)
-write("prompt-caching-tokens-layers", 1400, 680, "A prompt becomes tokens, and every layer gives each token a query, a key and a value",
-      "The prompt The cat sat on the mat is split into six tokens: The, cat, sat, on, the, mat. The tokens go through a "
-      "stack of layers, one after another. In each layer, every token is turned into three lists of numbers: a query, a "
-      "key and a value. What a layer gives back goes into the next layer, down to the last one.", b)
+            b += t(hx, ROWS[1][0] + 108, "⋮", 30, INK, 700)
+            b += arrow(f"M{hx} {y - 44}V{y - 10}", "k", w=3)
+write("prompt-caching-tokens-layers", 1400, 680, "A prompt becomes tokens, each token carries a hidden state down the layers, and every layer makes a query, a key and a value from it",
+      "The prompt The cat sat on the mat is split into six tokens: The, cat, sat, on, the, mat. Each token carries a "
+      "hidden state, one list of numbers, down through a stack of layers. In each layer, a query, a key and a value are "
+      "made from the token's hidden state. They stay in that layer. Only the hidden state goes on to the next layer, "
+      "down to the last one.", b)
 
 # 10. The same request from two sessions through OpenCode Go: each session reads only what it wrote
 b = ''
@@ -442,3 +445,45 @@ write("prompt-caching-opencode-go-sessions", 1400, 640, "The same request from t
       "Session A sends a new request twice through OpenCode Go, which routes by the x-opencode-session header. The first "
       "time it reads 0 of 6,410 tokens from the cache, the second time 6,400. Session B then sends the same request twice "
       "with a different session header. It reads 0 the first time and 6,400 the second: it reads nothing session A wrote.", b)
+
+# 11. The same token at the end of two prompts: the same going into layer 1, different from layer 2 on
+b = ''
+DARK = "#4a4945"
+ROWY = [150, 350, 550]
+b += step(300, 44, ["The same token, “it”, at the end of two prompts"], "start")
+for p, (px, title, col_, first, rest) in enumerate([
+        (300, "The cat sat on the mat because it", ACC, "cat", "the cat sentence"),
+        (850, "The bug was in the parser so it", DARK, "bug", "the bug sentence")]):
+    b += f'<rect x="{px}" y="70" width="530" height="620" rx="20" fill="{BEIGE}"/>'
+    b += t(px + 24, 114, title, 23, INK, 700, "start", True)
+    hs = [("it", "#ffffff", INK, INK), (f"it + {first}", "#ffffff", col_, col_), (f"it + {first} + …", "#ffffff", col_, col_)]
+    cap = ["the same in both", "different", "very different"]
+    for r, y in enumerate(ROWY):
+        title_, fill, stroke, tcol = hs[r]
+        b += box(px + 20, y, 290, 76, title_, "hidden state", stroke=stroke, fill=fill, tcol=tcol, sw=3 if r == 0 else 4)
+        b += arrow(f"M{px + 314} {y + 38}H{px + 344}", "g", w=3)
+        for j, name in enumerate(("k", "v")):
+            cx = px + 354 + j * 70
+            if r == 0:
+                b += f'<rect x="{cx}" y="{y + 7}" width="62" height="62" rx="10" fill="#fff" stroke="{INK}" stroke-width="3"/>' + t(cx + 31, y + 46, name, 22, INK, 700, "middle", True)
+            else:
+                b += f'<rect x="{cx}" y="{y + 7}" width="62" height="62" rx="10" fill="{col_}"/>' + t(cx + 31, y + 46, name, 22, "#ffffff", 700, "middle", True)
+        b += t(px + 420, y + 100, cap[r], 18, GREY if r == 0 else col_, 400 if r == 0 else 700)
+    mid = px + 165
+    b += arrow(f"M{mid} {ROWY[0] + 84}V{ROWY[1] - 10}", "g", w=4)
+    b += t(mid + 22, ROWY[0] + 128, "“it” looks back and adds", 19, INK, 400, "start")
+    b += t(mid + 22, ROWY[0] + 154, f"what it took: mostly “{first}”", 19, INK, 700, "start")
+    b += arrow(f"M{mid} {ROWY[1] + 84}V{ROWY[2] - 10}", "g", dash=True, w=4)
+    b += t(mid + 22, ROWY[1] + 128, "each layer adds", 19, INK, 400, "start")
+    b += t(mid + 22, ROWY[1] + 154, f"more of {rest}", 19, INK, 700, "start")
+b += step(40, ROWY[0] + 32, ["1. Into layer 1:", "only the token"], "start")
+b += step(40, ROWY[0] + 126, ["2. Attention", "in layer 1"], "start")
+b += step(40, ROWY[1] + 32, ["3. Into layer 2"], "start")
+b += step(40, ROWY[1] + 126, ["4. Attention in", "the layers between"], "start")
+b += step(40, ROWY[2] + 32, ["5. Into the", "last layer"], "start")
+write("prompt-caching-same-word", 1400, 710, "Why the same token gets a different key and value in another prompt",
+      "The token it ends two prompts: The cat sat on the mat because it, and The bug was in the parser so it. Going into "
+      "layer 1, the hidden state of it is only the token, and its key and value are the same in both prompts. In layer 1, "
+      "it looks back and adds what it took: mostly cat in the first prompt, mostly bug in the second. So going into layer "
+      "2 the hidden state is different, and so are the key and value made from it. Each later layer adds more of its own "
+      "sentence, and by the last layer the two are very different.", b)
