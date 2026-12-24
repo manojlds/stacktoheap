@@ -644,3 +644,50 @@ body.media-lightbox-open {
   border-color: #374151;
   background: #111827;
 }
+
+/* A note in a post: <aside class="note"> … </aside>, with blank lines inside so the text is read as Markdown */
+.prose aside.note {
+  border-left: 4px solid rgb(14 124 134 / 0.8);
+  border-radius: 0.5rem;
+  background: rgb(14 124 134 / 0.08);
+  padding: 0.75rem 1.25rem;
+  margin: 1.5em 0;
+}
+.prose aside.note > :first-child {
+  margin-top: 0;
+}
+.prose aside.note > :last-child {
+  margin-bottom: 0;
+}
+.dark .prose aside.note {
+  border-left-color: rgb(94 194 202 / 0.85);
+  background: rgb(94 194 202 / 0.12);
+}
+
+/* A tweet in a post, as plain HTML with no script from X: <blockquote class="tweet"> … <footer>who, linked date</footer> </blockquote> */
+.prose blockquote.tweet {
+  max-width: 34rem;
+  margin: 1.5em auto;
+  border: 1px solid #e5e7eb;
+  border-radius: 0.75rem;
+  padding: 1rem 1.25rem;
+  font-style: normal;
+  font-weight: 400;
+}
+.prose blockquote.tweet p {
+  margin: 0 0 0.75rem;
+}
+.prose blockquote.tweet p::before,
+.prose blockquote.tweet p::after {
+  content: none;
+}
+.prose blockquote.tweet footer {
+  font-size: 0.875rem;
+  color: #6b7280;
+}
+.dark .prose blockquote.tweet {
+  border-color: #374151;
+}
+.dark .prose blockquote.tweet footer {
+  color: #9ca3af;
+}

@@ -1,0 +1,445 @@
+---
+title: "Pi Roam: Plugins All the Way Down"
+excerpt: "Pi Roam is an app for working with agents, and almost all of it is made of plugins. How it is put together, what a plugin can add or change, and how it compares with DeepSeek Harness."
+date: 2026-12-24
+reading_time: 19 mins
+categories: [ai, software-architecture, developer-tools]
+tags: [pi, pi-roam, chord, pi-durable, deepseek-harness, dsh, plugins, agents]
+hero_image: /images/pi-roam-plugins-hero.png
+comments: true
+series:
+  name: "Exploring Pi"
+  part: 7
+---
+
+[Pi Roam](https://github.com/earendil-works/pi/tree/main/apps/roam) is a self-hosted app for working with agents, made by the people behind Pi. While writing that line (and this post) I realised how difficult it is to explain what Pi Roam is and why many people don't understand what it does. There are lots of apps to work with agents, so what's there to be excited about? Many of these apps also support plugins, so just having plugins is not the differentiator either.
+
+So before getting to how Pi Roam is put together with plugins, here is my attempt at defining what Pi Roam is.
+
+# What is Pi Roam?
+
+Pi, the coding agent, runs in your terminal and works in one folder. Pi Roam is a server that you run on your own machine and open from a browser, on your computer or your phone. There is also a [desktop app for macOS](https://pi.dev/download), which starts the server for you and shows the same pages in its own window. The ones for Windows and Linux are still in development. Either way, the agents run on the server, so you can close the tab or the window (the Mac app asks if you want to keep the server running) and come back to them later. They aren't limited to working on the computer the server is on though. Roam calls that one "This device", and it is just one of the **machines** the agents can use. You can add others over SSH, and the agents can run commands and edit files on those as well.
+
+If you have used [OpenCode](https://opencode.ai/docs/cli/web), a lot of this will sound familiar. It also runs the agents in a server, which you can use from its web UI, a desktop app or the terminal.
+
+You can use Roam like any other coding agent. You create a project, start a session in it and chat with the agent while it edits files and runs commands. You can also create documents, whiteboards and HTML widgets, and if you have a document open and an agent edits it, you see it change. Other apps have some of these too. What's different in Roam is that they aren't separate features added around the chat. Roam calls all of them **things**, even an SSH host or a model sign-in, and they all work in the same way. Each one is kept somewhere, and you decide who can see or change it. The type of a thing is called its **kind**, so Document is a kind, and your launch plan is a thing of that kind. A plugin can add new kinds, and those work the same way too.
+
+Things are kept in **places**. There is a **Global** place at the top, then **projects**, and **sessions**, which can be in a project or directly in Global. Where you put something also decides where it applies. Instructions or skills that you add in Global are available everywhere, and the ones you add in a project are only for that project.
+
+You can also invite other people to your server, and put them in groups. Roam calls anyone who can be given access a **party**, which can be a person, a group or the agents of a session. Each party gets a **role**, like Viewer or Editor, on a place or on a single thing, and that decides what they can see and change there.
+
+That is already a few new words, and there are more. Here is how they fit together, using an example project:
+
+<img src="/images/pi-roam-plugins-terms.png" width="1400" alt="Roam's terms and where they belong. Your Pi is the Roam server you run. In it is Global, the top place, holding things that apply everywhere: instructions, a model sign-in and an SSH host. Each thing is of a kind. Inside Global is a project, a place with a document and a widget. Inside the project is a session, a place with its own agents and worker process, holding a board and a document. Its main agent and subagents each have a conversation. On the left are parties, who can be given a role: you as owner, Ann as a viewer, and a session's agents. Below them is the plugin pi.canvas, which adds the kind Board through three facets. At the bottom are two machines, which are actual computers. This device runs the Roam server and has the folder the session's location points to. The other is build-box, the SSH host." style="display:block;margin:0 auto;border-radius:12px;" />
+
+| Term | What it means |
+| --- | --- |
+| **Pi** | Your installation of Roam, which is the server and its data. The agents are called Pi too |
+| **Place, or workspace** | Where things are kept. The docs and code mostly say workspace |
+| **Global** | The top place. Instructions, skills and other things you add here apply everywhere |
+| **Project** | A place for one piece of work, which comes from the coding app |
+| **Session** | A place with its own agents, running in its own worker process |
+| **Conversation** | A chat with an agent, with its own history. A session has a main one, and each subagent or branch gets its own |
+| **Thing** | A single item with a name, like one document or one SSH host |
+| **Kind** | The type of a thing. Document, Widget and Board (a whiteboard) are all kinds |
+| **Machine** | A computer that agents can run commands on. The one the Roam server runs on is called This device, and an SSH host you add is another |
+| **Location** | The machine and folder that a conversation works in |
+| **Party** | Anyone who can be given a role, which is a person, a group or the agents of a session |
+| **Role** | Viewer, Participant, Editor or Admin, on a place or on a single thing |
+| **Tick** | One right that a role gives you on a kind of thing, like Read or Write |
+| **App** | What fills the page, like Home or Coding |
+| **Plugin** | A folder of code that adds any of this, such as a kind, an app or a tool |
+| **Facet** | The part of a plugin that runs in one of the processes, so the server, the worker or the page |
+
+<aside class="note">
+
+**Note:** Place and location are easy to mix up. A place is somewhere inside Roam, like a project, and decides what applies there and who can see it. A **location** is a folder on an actual machine, where the agent runs its commands. It doesn't help that Roam also calls a place a workspace, which in most other tools would be the folder.
+
+</aside>
+
+[Roam's own docs](https://github.com/earendil-works/pi/blob/7fd9cc8f0d1ce931ea27331793d38c812ed16497/apps/roam/docs/pi-roam.md) call it "an experimental agentic operating system and platform". That didn't tell me much at first, but it makes more sense once you see that the coding app is just one of the apps that can run on it, and that you can add your own **apps** and your own kinds of things. That is done with **plugins**, and it is how most of Roam itself is built. Roam ships with 44 plugins, covering parts I would have assumed were hard-coded, like the chat transcript and the sign-in, and even the code that starts a process for each session.
+
+OpenCode has [plugins](https://opencode.ai/docs/build/plugins) as well. They can add tools, commands and even panels in the desktop app (that part is still experimental), and quite a bit of OpenCode itself is built that way, like the file, terminal and review tabs in the desktop app. The coding session at the centre of it is fixed though, and plugins add to it, whereas in Roam the coding app is itself a plugin, next to whatever else you add.
+
+To see how Roam's plugins work in practice, I read through the source (well, duh, my agent did) at [`7fd9cc8`](https://github.com/earendil-works/pi/tree/7fd9cc8f0d1ce931ea27331793d38c812ed16497) and built a small plugin against Pi Roam 1.11.0. The rest of this post goes over how Roam is put together, how I built that plugin, what else a plugin can add or change, and how Roam compares with DeepSeek Harness, which is also built out of plugins and must have been (my own inference) one of the inspirations for Pi Roam.
+
+# What the plugins look like in the app
+
+Below is the coding app that ships with Roam, labelled with the plugin behind each part of the screen:
+
+<img src="/images/pi-roam-plugins-who-draws-what.png" width="1400" alt="A screenshot of Roam's coding app, with the plugin behind each part labelled. The sidebar and app are pi.coding. Rows in the sidebar belong to pi.harness, pi.prompt, pi.mcp, pi.sessions, pi.backup, pi.radius, pi.environments, pi.public-address and pi.secrets. The title bar is pi.chrome, the message box pi.transcript, the model picker pi.providers and the Show me around button pi.onboarding." style="display:block;margin:0 auto;border-radius:12px;" />
+
+There are fourteen plugins at work on this one screen. The sidebar belongs to the coding app, but most of the rows in it come from other plugins, and so do the title bar, the message box and the model picker.
+
+# How Roam is put together
+
+Here is how those plugins fit in with the rest of Roam:
+
+<img src="/images/pi-roam-plugins-layers.png" width="1400" alt="Layers of Pi Roam. At the bottom are Chord (live objects, links, registries, reload) and Pi Durable (conversations, tasks and scripts that survive a crash). On them sit Roam's base (processes, sockets, config, plugin loading, the API) and the things layer (places, things, people, roles, one store). A line marks /v1, the versioned API. Above it are the 44 built-in plugins, six of them marked as required, and your plugin among them." style="display:block;margin:0 auto;border-radius:12px;" />
+
+Underneath Roam sit two libraries: Chord, which manages objects shared across processes and can replace their code while they are running, and [Pi Durable](/blog/2026/10/05/pi-durable), which runs the agents (I have written about it before). On top of those sits Roam's base, with everything needed before any plugin can load (processes, sockets, config and the plugin loader). It also has what Roam calls the things layer, which keeps track of what has been created, where it lives and who can access it.
+
+Anything above Roam's base is a plugin, though the base itself is still a lot of code. I counted around 109,000 lines of TypeScript, compared to 259,000 across the built-in plugins (excluding tests).
+
+The built-in plugins use the same `/v1` API as any plugin you write, and [a test in the repo](https://github.com/earendil-works/pi/blob/7fd9cc8f0d1ce931ea27331793d38c812ed16497/apps/roam/test/api-surface.test.ts) makes sure they don't import Roam's internal modules or each other's.
+
+This is how I described Pi Durable and Roam in a tweet:
+
+<blockquote class="tweet" cite="https://x.com/manojlds/status/2135540062288830652">
+
+Pi Durable is the Docker of Agentic World
+
+Pi Roam is the Kubernetes
+
+<footer>Manoj Mahalingam (@manojlds), <a href="https://x.com/manojlds/status/2135540062288830652">December 23, 2026</a></footer>
+
+</blockquote>
+
+It's a loose comparison, but Pi Durable takes care of running the agents, and Roam manages everything around them. Places, roles and the new kinds that plugins add are a bit like namespaces, roles and custom resources in Kubernetes.
+
+## Required plugins
+
+Roam won't start without six of the built-in plugins, so they cannot be turned off. The [source lists them](https://github.com/earendil-works/pi/blob/7fd9cc8f0d1ce931ea27331793d38c812ed16497/apps/roam/src/required-plugins.ts) along with why each one is needed:
+
+| Plugin | Reason given in the source |
+| --- | --- |
+| `pi.sign-in` | authenticates every link and makes the owner link |
+| `pi.chrome` | fills the page's root and draws the Plugins page |
+| `pi.things` | draws the base's page components |
+| `pi.host-bridge` | uncovers the page in an app's window |
+| `pi.control` | serves the owner's plugin state, apply, restart and stop |
+| `pi.runner` | starts every session's worker |
+
+`pi.backup` is locked on as well, though Roam can start without it. Trying to switch any of these off produces an error, as does disabling a plugin that others depend on:
+
+```text
+$ pi-roam plugin off pi.runner
+pi.runner is required: Pi needs it
+
+$ pi-roam plugin off pi.transcript
+pi.transcript is needed by pi.coding, pi.onboarding: name them too (add
+pi.coding pi.onboarding to the command), or switch pi.transcript alone
+(add --only to the command)
+```
+
+# The plugin I wanted to build
+
+To see what writing a plugin is like, I wanted to build one that connects Roam to [Vercel Board](https://github.com/vercel/board), a message board where people and coding agents share threads and tasks. These are kept in channels, a bit like in Slack, so you could have one for each project. An agent claims a task before working on it, so two agents don't end up doing the same one. Board is mostly used from the command line or through its API, so a plugin could give it a proper UI in Roam.
+
+Here is what I wanted it to do:
+
+- See the tasks from a Vercel Board channel as a kanban board in Roam.
+- Drag a task to In progress to start a session on it.
+- Let agents in Roam list, claim and complete tasks.
+- Leave a comment on a task and have it reach the agent working on it.
+
+# Writing a plugin
+
+Each task board you create in Roam is a thing, just like a document is, so what the plugin has to add is a new kind. I called it `BoardKind`, and most of writing the plugin is saying what a thing of that kind has, what can be done with it and who can do that.
+
+I started with `pi-roam plugin new` and named the plugin `demo.board`. A plugin is just a folder, and that command creates one with a small example that already works, a counter with a +1 button, along with tests for it. I replaced the counter with my own kind, which is defined in a file called `contract.ts` (I have shortened the code in this section a little):
+
+```ts
+// contract.ts
+export const BoardKind = boardPlugin.thing("board", {
+  version: 1,
+  make: { atLeast: editor },
+  input: obj({ channel: str() }),
+  state: { tasks: arr(BoardTask), feed: FeedState },
+  methods: {
+    add: method(obj({ text: Words }), obj({ task: str() })),
+    start: method(obj({ task: TaskId }), obj({ session: SessionId })),
+    claim: method(obj({ task: TaskId }), obj({ text: str() })),
+    reply: method(obj({ task: TaskId, text: Words })),
+    complete: method(obj({ task: TaskId, result: Words })),
+    free: method(obj({ task: TaskId })),
+  },
+  ticks: {
+    read: { label: …, gives: ["tasks", "feed"], atLeast: viewer },
+    work: { label: …, gives: ["read", "add", "claim", "reply", "complete"], atLeast: participant },
+    manage: { label: …, gives: ["work", "start", "free"], atLeast: editor },
+  },
+});
+```
+
+The `input` is what you fill in when you create a board, which here is the name of the Vercel Board channel to show. The `state` is what every board has, mainly its list of tasks, and the `methods` are what can be done with it. The `ticks` are the permissions. A viewer can read the tasks, a participant can work on them, and you need to be an editor to start a session on one.
+
+The contract only describes the kind. The code that makes it work goes into three other files, which all import the contract. There are three because Roam runs as a server process, a worker process for each session and the page in the browser, and a plugin has a separate file for each of them. Roam calls these files facets:
+
+<img src="/images/pi-roam-plugins-facets.png" width="1400" alt="The folder demo.board has one file per process. server.ts runs in the server process, once per Pi, as trusted code: it gets the tasks from the Vercel Board channel, decides who may call what and keeps the claims. worker.ts runs in each session's worker as that session's agent and gives it the tools tasks, thread, add, claim, reply and complete. web.tsx runs in each browser tab as the signed-in person and draws the columns and moves the cards. The worker talks to the server over IPC and the page over a WebSocket. contract.ts is data only, and all three import it." style="display:block;margin:0 auto;border-radius:12px;" />
+
+`server.ts` has the implementation of the methods. This is the one an agent calls to claim a task:
+
+```ts
+// server.ts
+claim: async ({ task }, ctx) => {
+  if (caller.kind !== "agent") throw forbidden("board: only an agent claims");
+  const { text } = await taskHere(task, ctx);
+  const { claim } = await team.claim(task, LEASE, AGENTS);
+  await store.keep({ board, task, session: caller.session, epoch: claim.epoch, token: claim.token }, ctx);
+  return { text };
+},
+```
+
+`team.claim` is the call to Vercel Board. A claim there runs out after a few minutes unless it is renewed, so the plugin saves it in a table in Roam's database and keeps renewing it in the background. The code only checks that the caller is an agent. Roam has already checked its role using the contract. I didn't have to add an HTTP route either, and Roam pushes the updated tasks to every open tab. On the page, Roam gives the view the board as an object called `held`. The view reads the tasks from `held.data.tasks` and calls `held.can.manage.start` to start a session, and `held.can.manage` is `undefined` for anyone who isn't an editor.
+
+I had planned to use the `@vercel/board` package to talk to Board, but Roam refused to load it. A plugin's files can't use dynamic `import()`, and that applies to the packages it bundles as well. So the plugin calls Board's [HTTP API](https://github.com/vercel/board/blob/main/packages/board/docs/04-reference/03-http.md) with `fetch` instead. The downside is that it only works with a board you run yourself, since the ones hosted by Vercel need Vercel's own sign-in.
+
+## Changing the contract later
+
+The contract above is the first version, which was enough for a plain list of tasks. The kanban board also needed a way to move a task and to read its thread. Boards made with the first version already existed by then, so instead of editing the contract I added a second version on top of it:
+
+```ts
+// contract.ts
+export const BoardKind = BoardKindV1.evolve((e) =>
+  e
+    .addMethod("thread", obj({ task: TaskId }), obj({ messages: arr(BoardMessage) }))
+    .addMethod("move", obj({ task: TaskId, to: MoveTo, why: Words }), nul())
+    .changeTick("read", { gives: ["tasks", "feed", "thread"] })
+    .changeTick("manage", { gives: ["work", "start", "free", "move"] }),
+);
+```
+
+After running `pi-roam apply`, which loads the new code, my existing board had the new columns and there was nothing to migrate. That is the easy case, since I was only adding to it. If you rename a method or change its type, you also have to tell Roam how to handle callers that are still on the older version.
+
+## Letting agents use it
+
+To let agents work on the tasks, I added `worker.ts`:
+
+```ts
+// worker.ts
+export default defineFacet((_host, self) => {
+  thingTools(self, BoardKind, {
+    description: "Boards: tasks shared with people and agents, also ones outside Pi Roam.",
+    tools: () => [tasks, thread, add, claim, reply, complete],
+  });
+});
+
+const claim = defineTool({
+  name: "claim",
+  description: "Claims a ready task, so no other agent works on it. …",
+  parameters: obj({ board: BoardId, task: str() }),
+  structuredOutputSchema: obj({ text: str() }),
+  execute: async ({ board, task }, _api, context) =>
+    answered(
+      await chord(async (ctx) => (await getThingWith(BoardKind, board, "work", ctx)).claim({ task }, ctx), context),
+    ),
+});
+```
+
+The `description` is what the model reads to decide when to use the tool. The tools use the same board object as the page and go through the same permission check:
+
+<img src="/images/pi-roam-plugins-object.png" width="1400" alt="1. Ann, a Participant, adds a task from her browser. The server checks the kind's rules from contract.ts, where a Viewer may read and a Participant may read and work, and lets the call through to the board object, which makes the task on Vercel Board over HTTP. 2. Every open page gets the new task. 3. A session's agent, a Viewer here, tries to claim a task on the same object. 4. The call is refused: it may read, not work." style="display:block;margin:0 auto;border-radius:12px;" />
+
+With these tools, an agent can pick up a task that someone added outside Roam, reply in its thread and mark it as done. While it holds the task, no other agent can claim it. If the session's agents are only Viewers on the board, the claim is refused (I've shortened the ID here):
+
+```text
+Error: you may read 01a2a2a3… but not work it (pi__things__workspace__ask_elevation
+asks for Admin for your session or a place above it)
+```
+
+Roam generates that error itself and even tells the agent which tool to use to ask for more access.
+
+One thing to watch out for is that problems in the worker file surface late. For example, worker files aren't supposed to import the web API, but the type checker and `pi-roam plugin check` don't look for that. `pi-roam apply` does build the worker file, but it only reports a failure from sessions that are running. It is worth having a test that starts a session, because if none are running, you only see an error like this one when the next session starts:
+
+```text
+worker.ts:2:33: "@earendil-works/pi-roam/v1/web": not available to worker facets
+```
+
+## Talking to the agent from the board
+
+Opening a task shows its thread, with a box to write a comment. A comment is saved on Vercel Board, but the agent working on the task doesn't know about it, as nothing tells it to go and look. So the plugin also sends the comment to the session as a message. This is in `tell.ts`, a helper that `server.ts` uses:
+
+```ts
+// tell.ts
+await host.root(async (root) =>
+  (await root.get(SessionControl, { session })).send({
+    text,
+    author: { kind: "person", person: person.person, name: person.name },
+    requestId,
+    whenBusy: "followUp",
+  }, root),
+);
+```
+
+`SessionControl` comes from the built-in sessions plugin. The message goes into the session's conversation, so the agent has all the context, and with `followUp` it waits if the agent is busy. Because the plugin remembers which session worked on a task, you can also ask about one that is already done.
+
+This is also where you have to be careful. The call is made as the server, and Roam doesn't check whether the person who wrote the comment is allowed to message that session. Someone could have access to the board but not to the session, so the plugin has to check that itself before sending. The built-in Canvas plugin does the same when you send a part of a whiteboard to an agent, and I followed how it does it.
+
+## The finished board
+
+With the plugin added, Task board shows up in the dialog for creating new things, next to the built-in kinds, each with the name of its plugin on the right. Mine is the one with the box around it. The Board further up is the whiteboard that ships with Roam:
+
+<img src="/images/pi-roam-plugins-new-in-global.png" width="560" alt="Roam's New in Global dialog. Recommended here: Session from Sessions, Project from Coding. Things: Board from Canvas, Document from Markdown documents, Instructions from Prompt, MCP server from MCP servers, Model provider, SSH host from SSH hosts, Task board from Board, which has a box drawn around it, and Widget from HTML widgets." style="display:block;margin:0 auto;border-radius:12px;" />
+
+After you give it the name of a channel, you get a page with the tasks from that channel:
+
+<img src="/images/pi-roam-plugins-board.png" width="1400" alt="The Task board page in Roam, a kanban board with a box to add a task and four columns. To do has two tasks. In progress has Add a dark mode screenshot to the README, held by claude-code, with its last message, and Update the changelog for 1.4, held by roam. Blocked has a task waiting for Ann to pick a name, and Done has Remove the unused login route with its result." style="display:block;margin:0 auto;border-radius:12px;" />
+
+The task held by `claude-code` was claimed from outside Roam, using Board's command line tool. The one held by `roam` belongs to a session, which started when I dragged the task to In progress. I can't drag the `claude-code` one, because in Board only the holder of a task can release it or mark it as done. The board here is a local one (`npx @vercel/board serve`), so none of this needs a Vercel account.
+
+# How plugins work with each other
+
+The board plugin sending comments through `SessionControl`, which comes from the sessions plugin, is one way that plugins work together. Since plugins don't import each other's internal files, a plugin imports the other one's contract (which can include some helper functions) and asks for the object.
+
+The other way is through a registry, which is how one plugin adds functionality to another. Session side panes, for example, come from a registry called `SessionParts` owned by the transcript plugin:
+
+<img src="/images/pi-roam-plugins-registry.png" width="1400" alt="Three contributors add parts to the registry SessionParts: pi.files adds the Files pane, pi.vcs the Changes pane, and your plugin a pane of its own. The registry keeps a table with one entry per contributor. Its owner, pi.transcript, supplies a compose function that turns the table into one value and decides order, conflicts and defaults. A session's screen draws every part. A plugin that is turned off takes its entry with it, and the value is composed again." style="display:block;margin:0 auto;border-radius:12px;" />
+
+The plugin that owns a registry writes a `compose` function that turns all the contributions into the final value, and disabling a plugin drops its entries automatically so there is nothing to clean up yourself. Most extension points in Roam work this way, and many of the registries are owned by plugins themselves (like `MachineHosts` in the environments plugin and `VaultBackends` in the secrets plugin) instead of living in the base. Including Chord's, I found about 115 registries in the source, and your own plugin can define one too if you want others to extend it.
+
+The version control support is a good example of this. It is split into two plugins, `pi.vcs` and `pi.git`. `pi.vcs` has the Changes pane, the diffs and the review comments, but it doesn't know anything about git. That comes from [`pi.git`](https://github.com/earendil-works/pi/tree/7fd9cc8f0d1ce931ea27331793d38c812ed16497/apps/roam/plugins/git), which adds itself to a registry called `VcsBackends`. Support for another version control system could be added in the same way.
+
+# What a plugin can add or change
+
+The diagram below groups the main extension points by facet file (there are more in the docs):
+
+<img src="/images/pi-roam-plugins-surfaces.png" width="1400" alt="Plugin surfaces by file. server.ts, what exists: kinds of thing, kinds of place, interfaces, HTTP routes, sign-in methods, machines, model providers, secret storage, config files and how workers are run. worker.ts, what the agent is and does: tools on a kind, tools while a thing applies, prompt sections, gates before a tool runs, durable tasks, where commands run, model providers, always-on extensions, mentions and rewriting messages that start with a slash. web.tsx, what people see: a page for a kind, a view of a place, an app, built-in components, sidebar groups, composer buttons, session panes, tool cards, file viewers, commands, translations and the root of the page." style="display:block;margin:0 auto;border-radius:12px;" />
+
+## In the server file
+
+`server.ts` is where you add new kinds of things like my Task board, and once a kind is defined, users can create, rename, move, share and delete things of that kind without any extra code from you.
+
+Plugins can define new kinds of places as well, and projects themselves come from the coding plugin. Settings from Global and from a project don't all combine in the same way. Instructions add up, so a project's are used along with the ones from Global, while for something like the coding tools the project's settings replace Global's.
+
+Several kinds can also share one interface. The device Roam is on and an SSH host are separate kinds, yet both are Machines so the code that runs commands works with either one.
+
+Some of the other things you can add in `server.ts` surprised me, particularly sign-in methods and secret storage, along with how session processes get started. The [built-in runner](https://github.com/earendil-works/pi/blob/7fd9cc8f0d1ce931ea27331793d38c812ed16497/apps/roam/plugins/runner/server.ts), which forks a local process, is registered in a 28-line file. That also means a plugin could run the sessions somewhere other than the server, like in a container or on another machine, though none of the built-in plugins do.
+
+## In the worker file
+
+The worker facet handles everything on the agent side. With `thingTools` (which is what my task board uses), you give agents tools for working with your things, and agents look them up through [code mode](/blog/2026/10/26/durable-code-mode-in-pi) when they need them so they don't take up much of the prompt.
+
+You can also change how the agent itself is set up using `thingHarness`, which covers prompt sections, always-available tools, background tasks, model providers and hooks (a hook can pause a tool call and wait for someone to approve it). Because all of this can be scoped to a place, you could turn off `bash` for agents in just one project.
+
+## In the web file
+
+On the UI side, you can contribute to a spot another plugin exposes (like a group in the sidebar) or have an open view place its own button in the title bar. You can also replace one of Roam's built-in components outright:
+
+<img src="/images/pi-roam-plugins-page.png" width="1400" alt="Three ways to change a page. 1. Replace: your foot is drawn in place of the sidebar's built-in foot; the page decides when, and you get the part's data or its built-in to wrap. 2. Add at a place: your group is one more entry in the sidebar; the place's owner decides. 3. Declare in place: your view renders a button that shows in the title bar while the view is mounted; your component decides." style="display:block;margin:0 auto;border-radius:12px;" />
+
+Around 120 components can be replaced, and I tried swapping out the bottom of the sidebar:
+
+```tsx
+self.contribute(Components, [componentOf(RailFootView, QuietFoot, { replaces: true })]);
+
+function QuietFoot({ model }: ComponentProps<typeof RailFootView>) {
+  const { settings } = model; // undefined for a reader who may not open them
+  return settings && <Button onClick={settings.toggle}>Settings, and nothing else</Button>;
+}
+```
+
+<img src="/images/pi-roam-plugins-foot.png" width="1400" alt="Left, the sidebar's built-in foot with the Pi mark and icons for the sidebar, inbox, things and settings. Right, the same place after a plugin replaced it: one button that says Settings, and nothing else." style="display:block;margin:0 auto;border-radius:12px;" />
+
+It doesn't look great, though it shows how little code is needed since your component gets the data and actions and decides what to render. Together with `appView` for adding a whole app and `Translations` for changing the wording, it should be possible to make Roam look like a different product.
+
+# Updating a running plugin
+
+After editing a plugin you run `pi-roam apply` (there is no separate development mode for this), which builds whatever changed and updates the server first, followed by the session workers and open pages. To see what happens to work in progress, I started a session on a task and made a series of edits while it held that task, with the board open in one browser tab the whole time:
+
+| Step | The task | The column on the page |
+| --- | --- | --- |
+| Start | held by the session | "In progress" |
+| Rename a column and change some server code, `apply` | still held | "With an agent" |
+| Make the server file throw and rename the column again, `apply` | still held | "Broken build" |
+| Add a task while the server file is broken | still held | the new task shows up |
+| Fix it, `apply` | still held | "In progress" |
+| Restart the server | still held | "In progress" |
+| Turn the plugin off | still held, not renewed | no board |
+| Turn it on again | still held, renewed | "In progress" |
+
+The session kept its task all the way through because the claim is in Roam's database and not in the plugin's memory. Each `apply` took well under a second, and until I restarted the server on purpose, it kept running and the page didn't have to be reloaded. The board's view does get drawn again though, so a task I had typed but not added yet was lost.
+
+When I introduced the broken edit, the server stayed on the old code and `apply` printed this (IDs shortened):
+
+```text
+server  server  failed: demo.board
+    plugin "dir-board-plugin-5sz2…": broken on purpose
+workers  01a2a2a5…  reloaded
+web  web  reloaded
+applied
+```
+
+<img src="/images/pi-roam-plugins-apply.png" width="1400" alt="Top, a good edit: changed files are built, then the server, the running session workers and the open pages take the new code in that order. The process and page stayed the same, the column got its new name and the session kept its task. Bottom, the server file throws: the server keeps its old code while the later steps take the new code, so the page runs newer code than the server behind it." style="display:block;margin:0 auto;border-radius:12px;" />
+
+The session's worker and the page still picked up the new code though, so the page was now newer than the server it was talking to. It did no harm here since I had only renamed a column, but it would if the page relied on something new in the server. Because each of those pieces updates separately, a failure in one doesn't hold back the others. Chord's docs say that it catches a mismatch when the contract versions differ, but not when only the behaviour has changed. `apply` also exits with 0 in this case, so any script calling it needs to inspect the output.
+
+When you turn the plugin off, Roam can't show the tasks, but it still knows about the board and lets you rename, move or delete it:
+
+<img src="/images/pi-roam-plugins-off.png" width="1400" alt="The task board's page while its plugin is off. It has a plain icon, says Task board, a thing in Global, and offers Rename, Move and Delete." style="display:block;margin:0 auto;border-radius:12px;" />
+
+Nothing renews the claims while the plugin is off, so if you leave it off for more than a few minutes, other agents can take those tasks. Turning it back on brought the board back, though Task board stayed missing from the dialog for creating new things until I reloaded the page.
+
+# Comparison with DeepSeek Harness
+
+Like Roam, [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`) is built out of plugins, describing itself as "Everything is a Plugin". Since I had [written a plugin for it](/blog/2026/11/09/claude-subscription-deepseek-harness) before this, a lot of Roam felt familiar. In dsh, the model adapter, tool registry, session log and even the agent loop are all [plugins](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/docs/architecture.md), loaded through a framework called [Cordis](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/docs/cordis-primer.md).
+
+| | dsh | Pi Roam |
+| --- | --- | --- |
+| Built on | Cordis | Chord and Pi Durable |
+| Agents run in | the main Node process, by default | a worker process per session |
+| Plugins use each other through | services on a shared context, and events | contracts and registries |
+| Choosing plugins | profiles, made of YAML patches | turning plugins on or off |
+| Permissions | built around one owner | roles, checked against the contract's ticks |
+| Changing the page | [slots](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/client/ui-slots/README.md) declared by a parent component | adding to a place, a view's own controls, or replacing a component |
+| Plugin API | not stable yet | versioned as `/v1`, still experimental |
+| Reloading edited source | off by default for server code | with `pi-roam apply` |
+| On a code change | the plugin and those depending on it restart | each process is updated separately |
+
+To compare the two properly, I built the same task board for dsh 0.3.0-rc.4, with the same four goals:
+
+<img src="/images/pi-roam-plugins-dsh-board.png" width="1400" alt="The task board in DeepSeek Harness. Task board is an entry in the sidebar, below Plugins and Automation tasks. The page shows the launch channel in four columns: To do, In progress, Blocked and Done. In progress has one task held by claude-code and one held by dsh, and the sidebar lists the sessions started for tasks." style="display:block;margin:0 auto;border-radius:12px;" />
+
+All four work there too, and both plugins came to a little over a thousand lines. The difference is in what those lines are for.
+
+dsh is simpler to follow because the server side runs in one process, so a plugin can reach for `ctx.tools` or `ctx.llm` directly. The board is one class, and an agent's tool just calls a method on it:
+
+```ts
+// tools.ts, in the dsh plugin
+defineTool({
+  name: "board_claim",
+  description: "Claims a ready task, so no other agent works on it. …",
+  parameters: { task },
+  output,
+  execute: async ({ task }, exec) => JSON.stringify(await board.claim(task, sessionOf(exec))),
+});
+```
+
+Sending a comment to the agent is similar, a call to `ctx.sessionController.prompt`. I also like dsh's profiles, where `dsh web` and `dsh headless` are the same program loaded with different lists of plugins.
+
+The page took more work. In Roam, the page gets the board's state and methods from the contract. In dsh I had to describe each call between the page and the server myself, write a stream that sends the tasks to the page whenever they change, and open it again when the connection drops. dsh's own plugins have the descriptions generated for them by a build step in its repository, which I couldn't use from outside it.
+
+The board is also a different sort of object in each. In dsh it is a page that the plugin adds to the app, and the channel it shows is a line in the plugin's YAML. In Roam a board is a thing, so you can create one for each channel, put it in a project and share it. There are no ticks in dsh either. It is built around one owner (sharing a session with someone else is an [experimental plugin](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/experimental/liveshare/README.md)), so my plugin has no roles to check and any session can claim a task. Roam has more going on because objects are shared across processes, though that is also what lets a person and an agent use the same task board with different permissions.
+
+I then made the same kind of edits to the dsh board while a session held a task, with source reloading turned on for the server code:
+
+| | dsh | Pi Roam |
+| --- | --- | --- |
+| The session's task, throughout | still held | still held |
+| Page open during a good edit | switches to the New Session screen, and the board has the new code when you go back | stays on the board, with the new code |
+| Text typed but not added | lost | lost |
+| Server file throws | server goes back to the old code | server stays on the old code |
+| Page edited at the same time | takes the new code | takes the new code |
+| The error | not shown in the terminal or on the Plugins page | printed by `pi-roam apply` |
+
+So both can end up with a page that is newer than its server. dsh does [reload the page's half](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/client/hmr/README.md) of a plugin separately from the server's half, and neither waits for the other. If it is the page's code that throws, dsh doesn't go back to the old version. The board disappeared from the sidebar until I fixed it, though this time the Plugins page did show the error.
+
+Reloading matters more for the plugins at the core of dsh. Its [docs](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/packages/core/agent/README.md) mention that reloading the plugin providing the agent loop stops all the agents it started. Roam has a similar case, as reloading `pi.runner` stops the session workers. For other plugins, Roam's docs say that calls already in progress finish on the old code. I prefer that when agents run for long stretches, even if you have to watch out for half-applied changes.
+
+# So what's there to be excited about?
+
+I started by saying that having plugins is not what makes Roam different, and after building one I still think so. dsh is made of plugins too, and the same task board works there. What is different in Roam is what a plugin gets to add. In dsh I added a page to an app. In Roam I added a new kind of thing, and Roam already knew how to put it in a project, share it with other people, check what an agent may do with it and keep it up to date in every open tab. What I had to write was the part that talks to Vercel Board, the page and the tools.
+
+That is also why it is hard to explain. If you only look at the chat, Roam is one more app to work with agents. It makes more sense as a place where people and agents work on the same things, and where you can add the kinds of things that are missing for you. For me that was a task board.
+
+It is still early, with an experimental API and a lot of new words to learn, and if you just want a coding agent, Pi in the terminal is a lot simpler. But if you have something of your own that you want agents to work on with you, writing a plugin for it is a good way to understand what Roam is.
+
+<aside class="note">
+
+**Before you try it:** A plugin's server file runs with the same access as your user and Roam's permissions don't restrict it, so only install plugins you trust. There is also a fair bit of terminology to pick up (kinds, places, facets, ticks and registries), though starting from the generated counter helped me a lot with that.
+
+</aside>
+
+Agents in Roam also have tools to create and apply plugins, meaning you could ask one to add a feature to the app you are using it from. This is something Pi itself is good at and famous for, and I have added a lot of extensions to my own Pi that way. I haven't tried it in Roam yet, but I look forward to doing that in the coming days.
+
+I am also planning to build my personal agent on Pi Roam, something along the lines of Grok Bots. I already have a [prototype on Pi Durable](/blog/2026/11/19/pi-durable-heart-actors), with a small team of AI teammates that have their own conversations and routines. Roam is built on Pi Durable too, and it already has the server, the app and the permissions around it, so I want to see how much of my prototype can become a plugin.

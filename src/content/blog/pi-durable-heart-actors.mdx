@@ -54,7 +54,7 @@ I read that as a gap back then. Now it reads like the definition of an actor: st
 
 Pi Durable gives you one very good actor. What it does not give you is the *system* around the actor: something that decides which machine an agent lives on, routes a call to it, wakes it when a timer is due, and moves it when the machine dies.
 
-My own use of Pi Durable sidesteps all of that. It is a personal assistant app, a prototype along the lines of Grok's bots: a small team of AI teammates with their own conversations and routines. It runs one harness in one process on one SQLite file, and it runs well that way.
+My own use of Pi Durable sidesteps all of that. It is a personal assistant app, a prototype along the lines of Grok Bots: a small team of AI teammates with their own conversations and routines. It runs one harness in one process on one SQLite file, and it runs well that way.
 
 What I have been thinking about is heavier work. Several teammates on long tasks at the same time, routines that fire while I am away, tools that take minutes, and none of it stopping because one machine restarted. That is the point where one process stops being enough and you start to want workers, and something that decides which worker each agent runs on.
 
