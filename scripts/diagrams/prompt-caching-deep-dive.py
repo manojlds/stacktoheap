@@ -324,7 +324,7 @@ for i, (name, sub, tok, marker) in enumerate(parts):
 for y0, y1, label in [(64, 418, "shared across sessions"), (430, 782, "this session")]:
     b += f'<path d="M1330 {y0}h18V{y1}h-18" fill="none" stroke="{GREY}" stroke-width="2.5"/>'
     b += f'<text x="1372" y="{(y0 + y1) / 2}" font-size="18" fill="{GREY}" text-anchor="middle" transform="rotate(90 1372 {(y0 + y1) / 2})">{label}</text>'
-b += t(40, 822, "32,651 tokens, all written to the cache with a 1-hour TTL. Tools and system sizes are measured; the rest are estimates.", 19, GREY, 400, "start")
+b += t(40, 822, "32,653 tokens, all but 2 written to the cache with a 1-hour TTL. Tools and system sizes are measured; the rest are estimates.", 19, GREY, 400, "start")
 b += flag(40, 882) + t(76, 870, "a breakpoint, each with \"ttl\": \"1h\"", 18, GREY, 400, "start")
 write("prompt-caching-claude-code-request", 1400, 902, "What Claude Code sent on the first turn",
       "The first request of an interactive Claude Code session, part by part, with bars sized by tokens. Tools: 20 "
@@ -333,7 +333,7 @@ write("prompt-caching-claude-code-request", 1400, 902, "What Claude Code sent on
       "for every session. Then this session's part: the first user message, in two blocks: a system-reminder with the "
       "user's email and git status, about 360 tokens, then the prompt the user typed, about 20; a "
       "system message with the environment, agent types, MCP instructions, skills and the date, about 11,400; and three "
-      "tool_addition blocks, about 750, with the moving breakpoint. 32,651 tokens in all, written with a 1-hour TTL.", b)
+      "tool_addition blocks, about 750, with the moving breakpoint. 32,653 tokens in all, 32,651 of them written with a 1-hour TTL.", b)
 
 # 8. Compaction, request by request, block by block, with the breakpoints from the capture
 b = ''

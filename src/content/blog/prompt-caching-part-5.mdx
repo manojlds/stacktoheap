@@ -151,7 +151,7 @@ DeepSeek takes the settings away and the same rule is left. Nothing in `dsh`'s r
 |---|---|---|---|
 | Who decides where a cached prefix ends | you, with breakpoints | OpenAI, at the end of the latest message, or you | the provider, every 128 tokens |
 | Writing | 1.25× the input price, or 2× for an hour | 1.25×, or 2.5× for 12 hours | free |
-| Reading | 0.1× | 0.1× | 0.02× |
+| Reading | 0.1× on most models, 0.05× on Opus 5.5 and Sonnet 5.5 | 0.1× | 0.02× |
 | What a new session reads | the tools and system prompt, if they match | nothing, with a key per session | almost nothing, with routing per session |
 | Left unread on each request | 2 to 4 tokens | 3 tokens | the last reply, and up to 127 tokens more |
 
