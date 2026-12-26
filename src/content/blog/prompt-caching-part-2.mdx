@@ -49,7 +49,7 @@ Every call to Anthropic's Messages API is one JSON body. Three fields in it make
 - **`system`** is the system prompt: the app's instructions for the whole conversation. It can be a plain string or, as here, a list of text blocks.
 - **`messages`** is the conversation, oldest first. Each message has a `role` and a list of content blocks. `user` and `assistant` take turns. When the model calls a tool, the call is a `tool_use` block in the assistant message, and the result comes back as a `tool_result` block in the next user message.
 
-The last message in the example has a third role. A `role: "system"` message is an instruction from the app inside the conversation. The top-level `system` always comes first, while a system message is added as the conversation goes on. [It can't go just anywhere](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages): one with content has to follow a user message or the result of a tool that Anthropic runs, so it can't be the first message. Newer Claude models accept these messages without a beta header.
+The last message in the example has a third role. A `role: "system"` message is an instruction from the app inside the conversation. The top-level `system` always comes first, while a system message is added as the conversation goes on. [It can't go just anywhere](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages): if it has any text in it, it must follow a user message or the result of a tool that Anthropic runs, so it can't be the first message. Newer Claude models accept these messages without a beta header, the HTTP header that turns on features still in beta.
 
 The model doesn't see three fields. It sees one sequence of tokens, always in the same order: tools, then system, then messages. Every turn, the harness sends the whole sequence again with the new messages added at the end. A cache is a stored prefix of that sequence.
 
@@ -67,13 +67,13 @@ Anthropic caches only where you ask. You ask by adding `cache_control` to a bloc
 
 That block is a **cache breakpoint**. It asks Anthropic to cache everything from the start of the request through that block, here the tools and the system prompt. Anthropic stores that as a cache **entry**. A later request that starts with exactly the same tokens reads the entry instead of computing it again. The rules, from [Anthropic's docs](https://platform.claude.com/docs/en/build-with-claude/prompt-caching):
 
-- **An entry always starts at the beginning of the request** and ends at a breakpoint. You can't cache a piece from the middle.
+- **An entry always starts at the beginning of the request** and ends at a breakpoint. You can't cache a piece from the middle, and a change to the tools, which come first, makes every entry useless.
 - **It expires.** `"ephemeral"` is the only type: the entry lasts 5 minutes, or an hour with `"ttl": "1h"` (TTL is time to live). Each read restarts the clock, counted from the start of the request that reads it.
 - **Writing costs extra, reading costs little.** A write costs 1.25× the input price with the 5-minute TTL and 2× with the hour. A read costs 0.1× on most models, 0.05× on Opus 5.5 and Sonnet 5.5, and 0.025× on Fable 5.1 and 5.2.
 - **A request can have up to 4 breakpoints.**
 - **A read takes the longest match.** Starting at each breakpoint, Anthropic checks that block and the 19 before it, 20 in all, for a stored entry, and reads the longest one that matches.
 - **There is a minimum size**, from 512 tokens on the newest models to 4,096 on some older ones. Below it, a breakpoint does nothing.
-- **Entries belong to one model and one workspace** (one organization on Bedrock and on Google-managed Google Cloud). After a change of model, nothing cached for the old one can be read. Changing the tool list also misses everything, because the tools come first in the prompt.
+- **Entries belong to one model and one workspace** (one organization on Bedrock and on Google-managed Google Cloud). After a change of model, nothing cached for the old one can be read.
 
 You don't have to place breakpoints yourself, though. With [automatic caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#automatic-caching), you add one `cache_control` at the top level of the request instead of on a block:
 
@@ -86,7 +86,7 @@ You don't have to place breakpoints yourself, though. With [automatic caching](h
 }
 ```
 
-Anthropic then puts a breakpoint on the last block that can be cached in every request, so the breakpoint moves forward as the conversation grows. Each entry lasts 5 minutes unless you add `"ttl": "1h"`. On its own, though, automatic caching never marks the end of the system prompt. So when the conversation matches nothing, as in a new session, there is no shorter entry to fall back to, and the tools and system prompt are written again. You can add your own breakpoint on the system prompt to fix that; the automatic one counts as one of the 4. Claude Code doesn't use automatic caching. It places all its breakpoints itself.
+In every request, Anthropic then puts a breakpoint on the last block that can be cached, so the breakpoint moves forward as the conversation grows. Each entry lasts 5 minutes unless you add `"ttl": "1h"`. On its own, though, automatic caching never marks the end of the system prompt. So when the conversation matches nothing, as in a new session, there is no shorter entry to fall back to, and the tools and system prompt are written again. You can add your own breakpoint on the system prompt to fix that; the automatic one counts as one of the 4. Claude Code doesn't use automatic caching. It places all its breakpoints itself.
 
 Those are the options. I wanted to see how a real harness uses them.
 
@@ -105,7 +105,7 @@ The first request was 32,653 input tokens, and it wrote all but 2 of them to the
 
 Here is that first request part by part, with approximate sizes:
 
-<img src="/images/prompt-caching-claude-code-request.png" width="1400" alt="The first request of an interactive Claude Code session, part by part, with bars sized by tokens. Tools: 20 definitions, about 18,400 tokens. system[0], the billing header, about 20, no breakpoint. system[1], the identity line, about 20, with a breakpoint. system[2], the main prompt, about 1,700, with a breakpoint. These are shared across sessions. Then this session's part: the first user message, in two blocks: a system-reminder with the user's email and git status, about 360 tokens, then the prompt the user typed, about 20; a system message with the environment, agent types, MCP instructions, skills and the date, about 11,400; and three tool_addition blocks with tools from a server that connected late, about 760, with the moving breakpoint. 32,653 tokens in all, 32,651 of them written with a 1-hour TTL." style="display:block;margin:0 auto;border-radius:12px;" />
+<img src="/images/prompt-caching-claude-code-request.png" width="1400" alt="The first request of an interactive Claude Code session, part by part, with bars sized by tokens. Tools: 20 definitions, about 18,400 tokens. system[0], the billing header, about 20, no breakpoint; it changes, but that doesn't stop a read. system[1], the identity line, about 20, with a breakpoint. system[2], the main prompt, about 1,700, with a breakpoint. These are shared across sessions. Then this session's part: the first user message, in two blocks: a system-reminder with the user's email and git status, about 360 tokens, then the prompt the user typed, about 20; a system message with the environment, agent types, MCP instructions, skills and the date, about 11,400; and three tool_addition blocks with tools from a server that connected late, about 760, with a breakpoint on the last. 32,653 tokens in all, 32,651 of them written with a 1-hour TTL." style="display:block;margin:0 auto;border-radius:12px;" />
 
 Here is the request itself, with the long parts cut and my email, paths and account ID removed. The highlighted lines are the breakpoints:
 
@@ -146,17 +146,9 @@ Before the breakpoints themselves, three things stand out:
 
 - **Tools are more than half of the request.** The 20 definitions come first, then the system prompt in three blocks (a billing header, the identity line and the main prompt), then the messages.
 - **Your prompt is not the whole first message.** `messages[0]` is one user turn with two blocks. The first is a `<system-reminder>` with your email and the git status, which ends "Claude Code attached this context automatically; it isn't part of the user's message." The second is what you typed: about 20 of the request's 32,653 tokens. To the API, both blocks are the user speaking. Only the tags and that sentence tell the model otherwise.
-- **Nothing about you is in the system prompt.** Your email and git status are in that reminder. Your directory, OS, model, skills, MCP servers (external programs that supply tools) and today's date are in `messages[1]`, a system message after your prompt. So the identity line and the main prompt are the same in every session, on every day. Only the billing header changes between sessions, and a later test shows it doesn't stop a read.
+- **Nothing about you is in the system prompt.** Your email and git status are in that reminder. Your directory, OS, model, skills, MCP servers (external programs that supply tools) and today's date are in `messages[1]`, a system message after your prompt. So the identity line and the main prompt are the same in every session. Only the billing header changes, and a later test shows that doesn't stop a read.
 
-## The system prompt
-
-`system[2]`, the main prompt, is about 1,700 tokens, and nothing in it changes between sessions:
-
-- **Opening.** "You are an agent working with the user toward their goals, using your own judgment along the way", then the security policy.
-- **`# Harness`.** How output is shown, permission modes, pasted content, and one sentence that is the whole caching design: "The system may send updates, reminders, or modifications to rules via mid-conversation system turns." Changes arrive as messages, so this text never has to be edited.
-- **Working rules.** Pronouns, confirming hard-to-reverse actions, keeping the user's details private.
-- **`# Session-specific guidance`** and **`# Environment`.** Despite the headings, the same text every time: shell and skill shortcuts, the current model IDs, where Claude Code runs.
-- **`# Context management`.** It tells the model that a long conversation will be summarised. Claude Code calls this compaction. What it does to the cache comes later.
+The main prompt says how it stays the same: "The system may send updates, reminders, or modifications to rules via mid-conversation system turns." Changes arrive as messages, so this text never has to be edited.
 
 # Three breakpoints on the first request
 
@@ -164,7 +156,7 @@ The first request has three breakpoints: on the identity line, on the main promp
 
 | Breakpoint on | The entry covers | About |
 |---|---|---:|
-| `system[1]`, the identity line | the tools, the billing header and the identity line | 18,400 |
+| `system[1]`, the identity line | the tools and the identity line | 18,400 |
 | `system[2]`, the main prompt | all of that, plus the main prompt | 20,100 |
 | the last `tool_addition` block | the whole request | 32,650 |
 
@@ -172,7 +164,7 @@ The tokens are paid for once. The request wrote 32,651 tokens, the size of the p
 
 A read takes the longest entry that matches, so the earlier breakpoints are fallbacks. If the whole previous request matches, all of it is read. If only the system prompt matches, the first 20,100 tokens are read. If the main prompt is different too, the first 18,400 are read.
 
-That is why a 20-token line has its own breakpoint. The breakpoint isn't there to cache the identity line. It ends an entry just before the main prompt, and that entry is almost all tool definitions. The tools have no breakpoint of their own. Without this one, a request with a different main prompt would have nothing to fall back to, and would write all 18,400 tokens of tools again. With it, the tools are read, and only what comes after them is written.
+That is why a 20-token line has its own breakpoint. The breakpoint isn't there to cache the identity line. It ends an entry just before the main prompt, and that entry is almost all tool definitions. The tools have no breakpoint of their own. Without the breakpoint on the identity line, a request with a different main prompt would have nothing to fall back to, and would write all 18,400 tokens of tools again. With it, the tools are read, and only what comes after them is written.
 
 Every breakpoint in the conversation uses `"ttl": "1h"`. A person can easily take more than 5 minutes between turns. Each read restarts the clock, so a session that sends a request at least once an hour keeps its cache.
 
@@ -186,9 +178,9 @@ When does the main prompt change while the tools stay the same? When you bring y
 | `--system-prompt "You are a terse Python reviewer. Answer in one sentence."` | that sentence instead | 18,398 | 12,649 |
 | `--append-system-prompt "Always answer in one sentence."` | the main prompt, then that sentence | 18,398 | 14,386 |
 
-Both custom sessions read 18,398 tokens, the tools and the identity line, through the breakpoint on `system[1]`. The main prompt was different, so neither session could read the entry that ends at the main prompt. The 18,398 tokens before it were read, not written again.
+Both custom sessions read 18,398 tokens, the tools and the identity line, through the breakpoint on `system[1]`. The main prompt was different, so neither could read the longer entry that ends at `system[2]`, and each wrote everything after the identity line.
 
-The fallback needs the identity line to stay the same, and that isn't always so with `claude -p`, which runs one prompt without the interactive UI and loads fewer tools. A plain `-p` session has a different identity line, "You are a Claude agent, built on Anthropic's Claude Agent SDK." I tried the same two flags there:
+The fallback needs the identity line to stay the same, and that isn't always so with `claude -p`, which runs one prompt without the interactive UI and loads fewer tools. A plain `-p` session has a different identity line, "You are a Claude agent, built on Anthropic's Claude Agent SDK." I ran a plain `-p` session first, then one with each flag:
 
 - **`--system-prompt` keeps that line.** The session read 11,258 tokens, the tools and the identity line, just as in interactive mode.
 - **`--append-system-prompt` replaces it** with "You are Claude Code, Anthropic's official CLI for Claude, running within the Claude Agent SDK." The tools still matched, but the entry that holds them ends at the identity line, so the session read nothing.
@@ -199,11 +191,11 @@ The model answered the first request by calling `Read` on `stats.py`. Claude Cod
 
 The breakpoint on the last block moved with the new request:
 
-<img src="/images/prompt-caching-markers.png" width="1400" alt="Four requests, with the breakpoints Claude Code places. Two fixed breakpoints sit on the system prompt, after system[1] and system[2], in every request. Request 1 sends tools, system, your first prompt and the environment message, with a third breakpoint on its last block, and writes everything. Request 2 adds the model's Read call and the tool result, with breakpoints on both, four in all; Anthropic walks back from the last one to request 1's entry, reads it, and writes only the two new blocks. Request 3 adds the model's answer and your next prompt, again with a breakpoint on each, reads request 2's entry and writes those two. A new session with a different first prompt can't use the conversation's entries; it reads only the tools and system prompt through the fixed breakpoints and writes its own prompt and the environment message again." style="display:block;margin:0 auto;border-radius:12px;" />
+<img src="/images/prompt-caching-markers.png" width="1400" alt="Four requests, with the breakpoints Claude Code places. Two fixed breakpoints sit on the system prompt, after the identity line and the main prompt, in every request. Request 1 sends the tools, the system prompt, your first prompt and the environment message, with a third breakpoint on its last block, and writes everything. Request 2 adds the model's Read call and the tool result, with breakpoints on both, four in all; Anthropic looks back from the last one to request 1's entry, reads it, and writes only the two new blocks. Request 3 adds the model's answer and your next prompt, again with a breakpoint on each, reads request 2's entry and writes those two. A new session with a different first prompt can't use the conversation's entries; it reads only the tools and system prompt through the fixed breakpoints and writes its own prompt and the environment message again." style="display:block;margin:0 auto;border-radius:12px;" />
 
 - **The moving breakpoint is on the last block.** Claude Code puts `cache_control` on the last block of every request it sends, including each one that follows a tool call. So every request writes an entry that ends where the request ends.
 - **The next request finds that entry by trying shorter prefixes.** At a breakpoint, Anthropic first looks for a stored prefix that ends at that block. On request 2 there is none, because that block is new. So it tries the prefix that ends one block earlier, then the one before that, for up to 20 blocks in all. Two blocks back, the prefix is exactly request 1, and request 1 stored an entry for it. Request 2 reads those 32,651 tokens and writes only the two new blocks. Within a conversation, this breakpoint does almost all the work.
-- **The fixed breakpoints stay on the system prompt.** They are the fallbacks from the previous section. They matter when the end of the conversation matches nothing: a new session, or the first request after compaction.
+- **The fixed breakpoints stay on the system prompt.** They are the fallbacks from the previous section. They matter when the end of the conversation matches nothing: a new session, or the first request after compaction, which is what Claude Code calls replacing a long conversation with a summary.
 
 From the second request on, Claude Code uses all four breakpoints. Besides the two on the system prompt, it marks two places in the conversation:
 
@@ -212,15 +204,15 @@ From the second request on, Claude Code uses all four breakpoints. Besides the t
 
 After a tool call, these two are next to each other: the model's `tool_use` and the `tool_result` that answers it. After you type a new prompt, they are the model's answer and your prompt.
 
-Claude Code doesn't say why it marks the reply. The effect is that the conversation up to that point is stored as an entry of its own. A later request can add something different after the reply and still read it.
+Claude Code doesn't say why it marks the reply. The effect is that the conversation up to that point is stored as an entry of its own. A later request can add something different after the reply and still read everything up to it.
 
 ## The model's thinking
 
-Some of the model's replies start with a `thinking` block: in this session, its answer after reading the file did. The block's text is empty. Anthropic doesn't show the raw thinking, which comes back encrypted in the block's `signature` field. Claude Code sends the block back unchanged in every later request, and its `context_management` setting, `keep: "all"`, tells the API to keep every thinking block. Those blocks are part of the prefix and are cached like the rest. They also can't change: Anthropic [rejects a request](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks) that modifies a thinking block or drops one from between two that it keeps. Leaving out the oldest ones is allowed between turns, but it changes the prefix from that point on.
+Some of the model's replies start with a `thinking` block: in this session, its answer after reading the file did. The block's text is empty. Anthropic doesn't show the raw thinking, which comes back encrypted in the block's `signature` field. Claude Code sends the block back unchanged in every later request, and its `context_management` setting, `keep: "all"`, tells the API to keep every thinking block. Those blocks are part of the prefix and are cached like the rest. They also can't change: Anthropic [rejects a request](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/blocks) that modifies a thinking block, or that leaves one out but keeps the ones on either side. Leaving out the oldest ones is allowed between turns, but it changes the prefix from the first one left out.
 
 ## What the session cost
 
-The two prompts produced seven requests:
+The two prompts produced seven requests. Two of them are side requests, which Claude Code sends for its own use and which aren't part of the conversation:
 
 | Request | Prompt | Read | Written | Uncached |
 |---|---:|---:|---:|---:|
@@ -234,42 +226,17 @@ The two prompts produced seven requests:
 
 The last three columns come from `usage` in each response: `cache_read_input_tokens`, `cache_creation_input_tokens` and `input_tokens`, which is only the part after the last breakpoint. Prompt is their total. The first request of turn 1 wrote everything. Each request in the conversation after that read everything already cached and wrote only the few hundred tokens or fewer that were new.
 
-The two side requests behave differently. The title request has its own short system prompt and no breakpoints, so it uses no cache. The suggestion request sends the whole conversation again with one unmarked instruction at the end, so it reads the conversation's cache and pays full price for only 506 tokens. Through the breakpoint on the model's reply, it also writes the model's answer to turn 1, 102 tokens. Turn 2 then read 32,947 tokens: the 32,845 that the suggestion request had read, plus those 102.
+The two side requests behave differently. The title request has its own short system prompt and no breakpoints, so it uses no cache. The suggestion request sends the whole conversation again with one unmarked instruction at the end, so it reads the conversation's cache and pays full price for only 506 tokens. It is also the first request to send back the model's answer to turn 1, so the breakpoint on that reply writes it to the cache, 102 tokens. Turn 2 then read 32,947 tokens: the 32,845 that the suggestion request had read, plus those 102.
 
 On Opus 5.5 a write with the 1-hour TTL costs 2× the input price and a read 0.05×. At those prices the seven requests cost the same as about 77,000 uncached tokens, against about 200,000 without caching. Most of that cost is the first write. The longer a session runs, the closer its input cost gets to 5% of the uncached price, as long as every request keeps reading the cache.
 
-## Doing the same with the API
+# Keeping the prefix the same
 
-Code that calls the API directly can do the same with two breakpoints, one on the system prompt and one on the last block of the newest message, often written as `messages[-1]`:
-
-```python {2,11}
-system = [{"type": "text", "text": SYSTEM_PROMPT,
-           "cache_control": {"type": "ephemeral"}}]
-
-def with_breakpoint(messages):
-    """Mark the last block in a copy, so old breakpoints don't pile up in the history."""
-    *earlier, last = messages
-    content = last["content"]
-    # a breakpoint sits on a content block, so a plain string becomes a list of blocks
-    if isinstance(content, str):
-        content = [{"type": "text", "text": content}]
-    marked = {**content[-1], "cache_control": {"type": "ephemeral"}}
-    return [*earlier, {**last, "content": [*content[:-1], marked]}]
-```
-
-Send `with_breakpoint(messages)` and keep `messages` itself unmarked. If you mark the history in place, every turn adds a breakpoint, and the fourth request has 5, one over the limit.
-
-Watch the 20-block limit on how far back Anthropic looks from a breakpoint. Parallel tool calls don't use it up: on the Claude API, a run of `tool_use` blocks counts as one block, and so does a run of `tool_result` blocks. But a request that adds 20 or more other blocks, such as many images or text blocks at once, can't reach the previous entry, and writes the whole conversation again. A second breakpoint on the block where the previous request ended fixes that.
-
-When a request misses and you don't know why, [cache diagnostics](https://platform.claude.com/docs/en/build-with-claude/cache-diagnostics) compares it with the previous request and names the part that changed: the model, the tools, the system prompt or the messages. You have to opt in on each request.
-
-# When the prefix changes
-
-All of this needs the prefix to stay the same, and Claude Code is built around that:
+Those reads only happen while the prefix stays the same, and Claude Code is built around that:
 
 - **The system prompt is never edited.** Updates come as `role: "system"` messages.
 - **The tool list never changes.** Tools that connect late come as `tool_addition` blocks (the `inline-tools-2026-09-15` beta).
-- **The reasoning effort goes in a message too.** Effort is the setting for how much the model thinks before it answers. Claude Code sends it as `output_config` on a system message, as well as in the top-level setting. [Anthropic's docs](https://platform.claude.com/docs/en/build-with-claude/effort-per-message) describe that message (the `mid-conversation-output-config-2026-07-01` beta) as the way to change effort mid-conversation without losing the cache.
+- **The reasoning effort goes in a message too.** Effort is the setting for how much work the model puts into a response, including how much it thinks. Claude Code sends it as `output_config` on a system message, as well as in the top-level setting. [Anthropic's docs](https://platform.claude.com/docs/en/build-with-claude/effort-per-message) describe that message (the `mid-conversation-output-config-2026-07-01` beta) as the way to change effort mid-conversation without losing the cache.
 
 ## Changing the effort
 
@@ -282,9 +249,11 @@ To check that changing the effort keeps the cache, I ran three prompts in one se
 | Turn 2 | high | 23,004 | 559 |
 | Turn 3 | low | 23,563 | 75 |
 
-Each change added one system message with the new level, after the new prompt. The earlier messages kept the levels they had. Claude Code changed the top-level `output_config` as well, and each request still read everything before it. The thinking block from the medium turn went back unchanged in the high and low turns. Changing the effort in the middle of this session cost nothing in the cache.
+Each change added one system message with the new level, after the new prompt. The earlier messages kept the levels they had. Claude Code changed the top-level `output_config` as well, and each request still read everything that had been cached. The thinking block from the medium turn went back unchanged in the high and low turns. In this session, changing the effort caused no cache misses.
 
-That is one recording, and the docs are more careful. They say to leave the top-level setting alone and change only the message, because [a new top-level value can lose part or all of the cache](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/context-and-caching), depending on the model. In your own code, do what they say.
+That is one recording, and the docs are more careful. They say to leave the top-level setting alone and only add the message, because [a new top-level value can lose part or all of the cache](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/context-and-caching), depending on the model. In your own code, do what they say.
+
+# When the prefix changes
 
 Two things still change the prefix: a new session and compaction.
 
@@ -309,7 +278,7 @@ So sessions share the tools and the system prompt, and everything from the first
 
 When a session fills its context window, or you run `/compact`, Claude Code replaces the conversation with a summary. I ran the same two prompts again, then `/compact`, then asked for one more change:
 
-<img src="/images/prompt-caching-compaction.png" width="1520" alt="Three requests, with bars sized by tokens and flags for the breakpoints. Every request has two fixed breakpoints on the system prompt. Before /compact, the last request of turn 2 reads the tools, system prompt and conversation from the cache and writes 736 new tokens; its two moving breakpoints, on the model's reply and the last block, sit a few tokens apart at the end. The compaction request is the same request with a summarise instruction appended: its breakpoints have no ttl, the last one is on the model's reply, and the 2,177-token instruction after it is paid at full price. It reads 34,567 tokens and writes 244. After compaction, the next request still reads the tools and system prompt, 20,105 tokens, through the fixed breakpoints, but the conversation is now a summary followed by the last answer and the new prompt, then the environment message again, so it writes 13,874 tokens; its moving breakpoints are on the last answer and the last block." style="display:block;margin:0 auto;border-radius:12px;" />
+<img src="/images/prompt-caching-compaction.png" width="1400" alt="Three requests, with bars drawn to scale by tokens and flags for the breakpoints. Every request has two fixed breakpoints, after the tools and identity line and after the main prompt. Before /compact, the last request of turn 2 reads the tools, the system prompt and the conversation, 33,831 tokens, and writes 736: the model's Bash call and the tool result, with a breakpoint on each. The compaction request reads all of that, 34,567 tokens, writes the model's final answer, 244 tokens, which has the last breakpoint, and pays full price for the 2,177-token summarise instruction after it. Its breakpoints have no ttl, so they last 5 minutes. After compaction, the next request reads only the tools and system prompt, 20,105 tokens, and writes 13,874: the summary, the last answer, the new prompt and the environment again, with breakpoints on the last answer and on the last block." style="display:block;margin:0 auto;border-radius:12px;" />
 
 | Request | Prompt | Read | Written | Uncached |
 |---|---:|---:|---:|---:|
@@ -318,71 +287,99 @@ When a session fills its context window, or you run `/compact`, Claude Code repl
 | The first request after compaction | 33,981 | 20,105 | 13,874 | 2 |
 | The next request | 34,404 | 33,979 | 423 | 2 |
 
-- **The compaction request is a side request.** It is the previous request again, with one message added at the end: "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.", then instructions for the summary. So it reads the conversation from the cache and pays full price only for the instruction. Its breakpoints have no `ttl`, so what it writes lasts the default 5 minutes. It even keeps the 20 tools it tells the model not to use, because dropping them would change the start of the request and miss everything.
+- **The compaction request is a side request.** It is the previous request again, with the model's final answer and one new message added at the end: "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.", then instructions for the summary. So it reads the conversation from the cache and pays full price only for the instruction. Its breakpoints have no `ttl`, so what it writes lasts the default 5 minutes. It even keeps the 20 tools it tells the model not to use, because dropping them would change the start of the request and miss everything.
 - **The next request starts a new conversation.** The summary comes first, then the last answer word for word, then the new prompt, then the environment message again. The fixed breakpoints still match, so it reads the tools and system prompt and writes the rest. From then on, the moving breakpoint builds up again.
 
-Here is that first request after compaction, cut down the same way as the first request of the session. The highlighted lines are its breakpoints:
+Here are the messages of that first request after compaction. The tools and system prompt before them are the same as in the first request of the session. The highlighted lines are the breakpoints:
 
-```json {8,10,19,34}
-{
-  "model": "claude-opus-5-5",
-  "tools": [ "… the same 20 definitions" ],
-  "system": [
-    { "type": "text",
-      "text": "x-anthropic-billing-header: cc_version=2.1.339.d7c; cc_entrypoint=…" },
-    { "type": "text", "text": "You are Claude Code, Anthropic's official CLI for Claude.",
-      "cache_control": { "type": "ephemeral", "ttl": "1h" } },
-    { "type": "text", "text": "You are an agent working with the user toward their goals, …",
+```json {8,23}
+"messages": [
+  { "role": "user",
+    "content": "This session is being continued from a previous conversation that ran out of context. … Summary:\n1. Primary Request and Intent: …" },
+  { "role": "system", "content": [], "output_config": { "effort": "medium" } },
+  { "role": "assistant", "content": [
+    { "type": "thinking", "…": "…" },
+    { "type": "text", "text": "`mean` and `median` in `stats.py` now raise `ValueError` when given empty input. …",
       "cache_control": { "type": "ephemeral", "ttl": "1h" } }
-  ],
-  "messages": [
-    { "role": "user",
-      "content": "This session is being continued from a previous conversation that ran out of context. … Summary:\n1. Primary Request and Intent: …" },
-    { "role": "system", "content": [], "output_config": { "effort": "medium" } },
-    { "role": "assistant", "content": [
-      { "type": "thinking", "…": "…" },
-      { "type": "text", "text": "`mean` and `median` in `stats.py` now raise `ValueError` when given empty input. …",
-        "cache_control": { "type": "ephemeral", "ttl": "1h" } }
-    ] },
-    { "role": "user", "content": [
-      { "type": "text", "text": "<system-reminder>\nNote: the file \"…/stats.py\" was read or changed before this conversation was summarized. …" },
-      { "type": "text", "text": "<system-reminder>\nAs you answer the user's questions, you can use the following context:\n# userEmail …" },
-      { "type": "text", "text": "<local-command-caveat>The command below was run directly in Claude Code, not sent to you as a request, …" },
-      { "type": "text", "text": "<command-name>/compact</command-name> …" },
-      { "type": "text", "text": "<local-command-stdout>Compacted (ctrl+o to see full summary)</local-command-stdout>" },
-      { "type": "text", "text": "Add a docstring to median." }
-    ] },
-    { "role": "system", "content": [
-      { "type": "text", "text": "The following tools just became available … # MCP Server Instructions … # Environment … Today's date is 2026-12-08." },
-      { "type": "tool_addition", "tool": { "…": "…" } },
-      { "type": "tool_addition", "tool": { "…": "…" } },
-      { "type": "tool_addition", "tool": { "…": "…" },
-        "cache_control": { "type": "ephemeral", "ttl": "1h" } }
-    ] }
-  ],
-  "output_config": { "effort": "medium" },
-  "max_tokens": 128000,
-  "stream": true
-}
+  ] },
+  { "role": "user", "content": [
+    { "type": "text", "text": "<system-reminder>\nNote: the file \"…/stats.py\" was read or changed before this conversation was summarized. …" },
+    { "type": "text", "text": "<system-reminder>\nAs you answer the user's questions, you can use the following context:\n# userEmail …" },
+    { "type": "text", "text": "<local-command-caveat>The command below was run directly in Claude Code, not sent to you as a request, …" },
+    { "type": "text", "text": "<command-name>/compact</command-name> …" },
+    { "type": "text", "text": "<local-command-stdout>Compacted (ctrl+o to see full summary)</local-command-stdout>" },
+    { "type": "text", "text": "Add a docstring to median." }
+  ] },
+  { "role": "system", "content": [
+    { "type": "text", "text": "The following tools just became available … # MCP Server Instructions … # Environment … Today's date is 2026-12-08." },
+    { "type": "tool_addition", "tool": { "…": "…" } },
+    { "type": "tool_addition", "tool": { "…": "…" } },
+    { "type": "tool_addition", "tool": { "…": "…" },
+      "cache_control": { "type": "ephemeral", "ttl": "1h" } }
+  ] }
+]
 ```
 
-The two fixed breakpoints are where they always are, and they are why this request still read 20,105 tokens. The other two are in new places: on the last answer, which Claude Code kept word for word, and on the last block, at the end of the system message with the environment and the tools that connected late. Everything between the main prompt and that last breakpoint, 13,874 tokens, was written. Two more things changed: the billing header ended in `00e` before compaction and ends in `d7c` now, which again didn't stop the read, and the effort setting has a system message of its own, with no text.
+The moving breakpoints are in new places: one on the last answer, which Claude Code kept word for word, and one on the last block, at the end of the system message with the environment and the tools that connected late. The effort now has a system message of its own, with no text. The billing header changed too, from `00e` to `d7c` at the end, and again that didn't stop the read.
 
 Together, the compaction request and the one after it cost about the same as 33,000 uncached tokens, roughly the price of a new session that finds the tools and system prompt still cached. In this short session that bought nothing, since the prompt barely shrank.
 
 In a long session it pays back quickly. Take a 150,000-token conversation compacted to 35,000, with the costs in uncached tokens:
 
 - **The compaction request** costs about 10,000: a read of 150,000 at 0.05×, plus the instruction.
-- **The request after it** costs about 31,000, because it reads the tools and system prompt and writes the other 15,000 tokens at 2×. Without compaction it would have cost 7,500, a read of all 150,000. So compacting costs about 33,500 extra in all.
+- **The request after it** costs about 31,000: it reads the 20,000 tokens of tools and system prompt and writes the other 15,000 at 2×. Without compaction it would have cost 7,500, a read of all 150,000.
 - **Each later request** reads 115,000 fewer tokens, which saves about 5,750.
 
-So about six later requests pay it back, counting input only and not the summary the model writes.
+The first two add up to 41,000. Take off the 7,500 and compacting costs about 33,500 extra, so about six later requests pay it back, counting input only and not the summary the model writes.
 
 Compact while the cache is warm, though. After more than an hour away, the compaction request finds nothing to read and has to write the whole conversation again, at 1.25× the input price because its breakpoints use the 5-minute TTL. For 150,000 tokens that is about 187,500 instead of 7,500.
+
+# Doing the same with the API
+
+Code that calls the API directly can get most of this with two breakpoints, one on the system prompt and one on the last block of the conversation:
+
+```python {2,16}
+system = [{"type": "text", "text": SYSTEM_PROMPT,
+           "cache_control": {"type": "ephemeral"}}]
+
+def cacheable(block):
+    return block["type"] not in ("thinking", "redacted_thinking") and block.get("text") != ""
+
+def with_breakpoint(messages):
+    """Mark the last block that can be cached, in a copy, so old breakpoints don't pile up."""
+    for i in reversed(range(len(messages))):
+        content = messages[i]["content"]
+        # a breakpoint sits on a content block, so a plain string becomes a list of blocks
+        if isinstance(content, str):
+            content = [{"type": "text", "text": content}]
+        for j in reversed(range(len(content))):
+            if cacheable(content[j]):
+                marked = {**content[j], "cache_control": {"type": "ephemeral"}}
+                message = {**messages[i], "content": [*content[:j], marked, *content[j + 1:]]}
+                return [*messages[:i], message, *messages[i + 1:]]
+    return messages
+```
+
+Send `with_breakpoint(messages)` and keep `messages` itself unmarked. If you mark the history in place, every turn adds a breakpoint. Counting the one on the system prompt, the fourth request has 5, one over the limit. The function skips thinking blocks and empty messages, which can't take a breakpoint.
+
+Watch the 20-block limit on how far back Anthropic looks from a breakpoint. Parallel tool calls don't use it up: on the Claude API, a run of `tool_use` blocks counts as one block, and so does a run of `tool_result` blocks. But a request that adds 20 or more other blocks, such as many images or text blocks at once, can't reach the previous entry, and writes the whole conversation again. A second breakpoint on the block where the previous request ended fixes that.
+
+When a request misses and you don't know why, [cache diagnostics](https://platform.claude.com/docs/en/build-with-claude/cache-diagnostics) compares it with the previous request and names the part that changed: the model, the tools, the system prompt or the messages. You have to opt in on each request, and it can't name the cause when what changed was a setting such as `thinking` or `tool_choice`.
 
 # Two other harnesses: pi and OpenCode
 
 Claude Code is Anthropic's own harness. To see what third-party ones do with the same API, I recorded two open-source coding agents: [pi](https://github.com/earendil-works/pi) 1.10 and [OpenCode](https://opencode.ai) 2.5.1. Both ran Claude Haiku 5.5 through their `anthropic` provider with an API key. I used the same proxy, and gave them the same two prompts in the same small repo.
+
+Both follow Claude Code's design: a fixed start with breakpoints on it, and one breakpoint that moves with the conversation. They differ in what they put in the fixed start:
+
+| | Claude Code | pi | OpenCode |
+|---|---|---|---|
+| Tools and system prompt | about 20,100 tokens | about 3,000 | about 11,000 |
+| Breakpoints | 4: identity line, main prompt, the model's reply, last block | 3 with an API key: last real tool, system prompt, last block | 4: last tool, first system block, last system block, last block |
+| The folder | in a message | in the system prompt | in the system prompt |
+| The date | in a message | not in the system prompt | in the system prompt |
+| Effort | a system message, and the top-level setting | a system message; the top-level setting stays at `low` | not sent unless you choose one |
+| Entry lifetime | 1 hour | 5 minutes; 1 hour with `PI_CACHE_RETENTION=long` | 5 minutes; 1 hour with `settings.cache.ttl` |
 
 pi's first request, cut down, with its breakpoints highlighted:
 
@@ -433,30 +430,24 @@ And OpenCode's:
 }
 ```
 
-Both follow Claude Code's design: a fixed start with breakpoints on it, and one breakpoint that moves with the conversation. They differ in what they put in the fixed start:
+A few things in those requests that the table leaves out:
 
-| | Claude Code | pi | OpenCode |
-|---|---|---|---|
-| Tools and system prompt | about 20,100 tokens | about 3,000 | about 11,000 |
-| Breakpoints | 4: identity line, main prompt, the model's reply, last block | 3: last tool, system prompt, last block | 4: last tool, first system block, last system block, last block |
-| The folder | in a message | in the system prompt | in the system prompt |
-| The date | in a message | not in the system prompt | in the system prompt |
-| Effort | a system message, and the top-level setting | a system message; the top-level setting stays at `low` | not sent |
-| Entry lifetime | 1 hour | 5 minutes; 1 hour with `PI_CACHE_RETENTION=long` | 5 minutes; 1 hour with `settings.cache.ttl` |
-
-- **Both give the tools a breakpoint of their own.** Claude Code gets the same effect from its identity line. A request with a different system prompt can still read the tools.
-- **pi's system prompt is the same for one folder and one model.** It ends with the skills on the machine, the model's name and the working directory.
-- **OpenCode's system prompt is in layers.** The first block, its own instructions, has a breakpoint. The third block holds the skills, the date and the folder, and the breakpoint on the last system block covers it. Counting the one on the tools, the first two breakpoints cover what is the same everywhere, and the third covers what is the same in this folder today.
-- **pi's moving breakpoint is on the last block that has content.** After each user message pi adds a system message with no text and an `output_config`, as Claude Code does after compaction.
+- **OpenCode's system prompt is in layers.** The breakpoint on the tools and the one on the first system block, its own instructions, cover what is the same everywhere. The breakpoint on the last system block covers the skills, the date and the folder, which are the same in this folder today.
+- **pi's last breakpoint isn't on the last message.** After each user message pi adds a system message that only sets the effort. It has no content to put a breakpoint on, so the breakpoint goes on the user message before it.
+- **`block_binding`**, which both send, asks Anthropic to drop a thinking block that no longer fits the conversation instead of refusing the request.
 - **OpenCode sends a second request to name the session.** It has no tools, thinking off and its own short system prompt, so it shares nothing with the main requests.
 
 ## Turn by turn
 
-Both behaved as Claude Code did. The first request wrote everything, 3,088 tokens on pi and 11,129 on OpenCode. Each request after it read the whole previous one and wrote only what was new, 150 to 240 tokens. The model's `thinking` block, with its signature, went back unchanged in the later requests. On pi, at Haiku 5.5's prices (a 5-minute write at 1.25×, a read at 0.1×), the four requests cost the same as about 5,500 uncached tokens, against about 13,400 without caching.
+Both behaved as Claude Code did. The first request wrote everything, 3,088 tokens on pi and 11,129 on OpenCode. Each request after it read the whole previous one and wrote only what was new, 150 to 240 tokens. The model's `thinking` block, with its signature, went back unchanged in the later requests. pi made four requests. At Haiku 5.5's prices (a 5-minute write at 1.25×, a read at 0.1×), they cost the same as about 5,500 uncached tokens, against about 13,400 without caching.
 
 ## A new session
 
-This is where the choices in the table show. I started new sessions a minute or two after the first:
+This is where it matters which side of the prompt the folder is on:
+
+<img src="/images/prompt-caching-new-session.png" width="1400" alt="The order of the blocks in the first request of each harness, with the breakpoints, and how much a new session can read. Claude Code: tools, identity line and main prompt, which are the same everywhere, with breakpoints after the identity line and the main prompt; then this session's prompt, then the environment with the folder and date, with the last breakpoint. A new session reads up to the main prompt, whatever the folder, and writes the environment again. pi: tools, the same everywhere; the system prompt with the folder, the same in one folder; then the prompt; a breakpoint after each. A new session in the same folder reads up to the system prompt; in another folder it reads only the tools. OpenCode: tools and its own instructions, the same everywhere; then the skills, date and folder, the same in one folder on one day; then the prompt; a breakpoint after each. A new session in the same folder reads all but the prompt; in another folder it reads the tools and the instructions." style="display:block;margin:0 auto;border-radius:12px;" />
+
+I started new sessions a minute or two after the first:
 
 | Harness | New session | First request read | Wrote |
 |---|---|---:|---:|
@@ -473,9 +464,9 @@ With 5-minute entries, all of this only works for sessions started soon after on
 
 ## Changing the thinking level and the lifetime
 
-pi calls the effort the thinking level, and changing it works as in Claude Code. I ran the second prompt with `--thinking high`: pi added a system message with `"effort": "high"`, sent the earlier thinking block back unchanged, and the request read all 3,277 tokens before it. Turning thinking off did not work. With `--thinking off`, pi 1.10 sent `"thinking": { "type": "disabled" }`, and left out the `block_binding` part of `thinking`, the top-level effort and every effort message it had sent before. Anthropic refused the request: "Invalid `signature` in `thinking` block. The block is bound to a different conversation."
+pi calls effort the thinking level, and changing it works as in Claude Code. I ran the second prompt with `--thinking high`: pi added a system message with `"effort": "high"`, sent the earlier thinking block back unchanged, and the request read all 3,277 tokens cached so far. Turning thinking off did not work. With `--thinking off`, pi 1.10 sent `"thinking": { "type": "disabled" }`, and left out the `block_binding` part of `thinking`, the top-level effort and every effort message it had sent before. Anthropic refused the request: "Invalid `signature` in `thinking` block. The block is bound to a different conversation."
 
-One more pi session, started seconds after the others with `PI_CACHE_RETENTION=long`, read nothing and wrote all 3,074 tokens again, as 1-hour entries. The 5-minute entries for the same tools and system prompt were still live, but they didn't count. [Anthropic's rule](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#mixing-different-ttls) is that a hit on a 5-minute entry is ignored if a 1-hour breakpoint after it misses, and the breakpoint on the new prompt did. So the first new prompt after switching to 1-hour entries costs one full write. The other direction works: Claude Code's compaction request had 5-minute breakpoints and still read the session's 1-hour entries.
+One more pi session, started seconds after the others with `PI_CACHE_RETENTION=long`, read nothing and wrote all 3,074 tokens again, as 1-hour entries. The 5-minute entries for the same tools and system prompt were still live, but they didn't count. [Anthropic's rule](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#mixing-different-ttls) is that a hit on a 5-minute entry is ignored if a 1-hour breakpoint later in the request misses. The breakpoint on the new prompt missed, so the hits before it were ignored. So the first new prompt after switching to 1-hour entries costs one full write. The other direction works: Claude Code's compaction request had 5-minute breakpoints and still read the session's 1-hour entries.
 
 # Keeping the cache warm
 
@@ -492,9 +483,9 @@ Take a 60,000-token prompt on Sonnet 5.5, where a million input tokens cost $2, 
 - **While the agent is running**, for example during a long tool call, pi assumes the next request will come, so it counts the whole saving. That reaches $0.05 at about 22,000 tokens on Sonnet 5.5, and about 11,000 on Opus 5.5.
 - **While it waits for you**, pi assumes a 15% chance that you come back before the entry expires, so it counts 15% of the difference between a write and a read, less the full cost of the refresh. For the 60,000 tokens the difference is $0.15 − $0.006, or $0.144. That gives 0.15 × $0.144 − $0.006, about $0.016, so pi doesn't refresh. It takes about 192,000 tokens on Sonnet 5.5, and about 96,000 on Opus 5.5.
 
-pi stops refreshing after 30 minutes of waiting, or an hour of running. It only refreshes for models that have a cache lifetime in pi's catalog, which the Claude models do. The setting is `cacheWarming`: `idle`, the default, refreshes both while the agent runs and while it waits for you, `streaming` only while the agent is running, and `off` never.
+pi stops 30 minutes after your last real request started if it is waiting, or after an hour if it is still running. It only refreshes for models that have a cache lifetime in pi's catalog, which the Claude models on its `anthropic` provider do. The setting is `cacheWarming`. The default, `idle`, refreshes both while the agent runs and while it waits for you. `streaming` refreshes only while it runs, and `off` turns it off.
 
-To see it, I gave pi a tool call longer than the lifetime. On Sonnet 5.5, I asked it to read three text files, run `sleep 330`, and then answer, once with the default setting and once with `cacheWarming` off:
+To see it work, I gave pi a tool call longer than 5 minutes. On Sonnet 5.5, I asked it to read three text files, run `sleep 330` and then answer. I did that twice, once with the default setting and once with `cacheWarming` off:
 
 | Request | Warming on: read | wrote | Warming off: read | wrote |
 |---|---:|---:|---:|---:|
@@ -508,25 +499,15 @@ The 1,310 tokens the second session did read are the tool definitions. The two s
 
 ## OpenCode: a keep-alive message
 
-OpenCode's warming is off by default and works differently. With `"warming": true` in `opencode.json`, it sends the conversation again with one more user message: "This is a keep-alive request. Do not perform any work or use tools. Reply with exactly: OK". It does that every 4 minutes, or at 90% of the cache lifetime if you set one with `settings.cache.ttl`. It goes on for 30 minutes after the last real request, and stops early if a keep-alive writes more than it reads. With a 1-hour lifetime it sends none, because the entry outlives those 30 minutes. Unlike pi, it doesn't check whether a refresh pays for itself.
+OpenCode's warming is off by default and works differently. With `"warming": true` in `opencode.json`, OpenCode sends the conversation again with one more user message: "This is a keep-alive request. Do not perform any work or use tools. Reply with exactly: OK". A keep-alive goes out every 4 minutes, or at 90% of the cache lifetime if you set one with `settings.cache.ttl`, for 30 minutes after the last real request. OpenCode stops early if a keep-alive writes more than it reads. With a 1-hour lifetime it sends none, because the entry outlives those 30 minutes. Unlike pi, it doesn't check whether a refresh pays for itself.
 
-I set the interval to 20 seconds and gave it a 75-second `sleep`:
-
-| Request | Read | Written | Output |
-|---|---:|---:|---:|
-| Turn 1 | 0 | 11,137 | 16 |
-| Keep-alive, 20 seconds later | 11,137 | 33 | 4 |
-| Keep-alive, at 40 seconds | 11,170 | 0 | 4 |
-| Keep-alive, at 60 seconds | 11,170 | 0 | 4 |
-| After the sleep | 11,137 | 202 | 3 |
-
-Each keep-alive read everything. The first wrote 33 tokens, the keep-alive message itself, and each cost a 4-token reply. This run shows the keep-alive working, not a saving: nothing here would have expired in 75 seconds.
+I set the interval to 20 seconds and gave OpenCode a 75-second `sleep`. It sent three keep-alives, and each read the whole conversation, about 11,100 tokens. The first also wrote 33 tokens, the keep-alive message itself, and each cost a 4-token reply. That shows the keep-alive working, not a saving, because nothing would have expired in 75 seconds.
 
 # What it adds up to
 
 Claude Code starts with the parts that never change, marks where they end, and sends everything else as messages after them. A moving breakpoint at the end makes each request a read of the last one plus a small write. The fixed breakpoints keep the tools and system prompt cached across sessions and through compaction. Anthropic described the same rules in [Prompt caching is everything](https://claude.dev/blog/lessons-from-building-claude-code-prompt-caching-is-everything/): static content first, updates as messages, never change tools or models mid-session, and compaction that reuses the same prefix.
 
-pi and OpenCode arrive at the same shape: the tools and the system prompt fixed, and one breakpoint that moves. pi does it with three breakpoints and OpenCode with four.
+pi and OpenCode arrive at the same shape: the tools and the system prompt fixed, and a breakpoint that moves. Where they differ from Claude Code is the folder. Claude Code sends it after your prompt, so every session in every folder shares the same system prompt, but each one writes its environment again. pi and OpenCode put it in the system prompt, so another session in the same folder costs almost nothing, but one in a different folder has to write that part again.
 
 Keeping a prefix the same is one half. The other is keeping its entry alive, with a longer lifetime or a refresh, and that is worth paying for only when the prompt is big and the next request is likely.
 

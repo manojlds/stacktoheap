@@ -242,8 +242,8 @@ write("prompt-caching-one-token", 1400, 940, "One token through SmolLM2-135M",
 # 6. Fixed and moving breakpoints, request by request, as Claude Code places them
 b = ''
 X0 = 300
-HEAD = [("", "tools", 90), ("", "system[1]", 110), ("", "system[2]", 110)]
-S1, S2 = X0 + 90 + 110, X0 + 310          # ends of system[1] and system[2]
+HEAD = [("", "tools", 80), ("", "identity", 100), ("", "main prompt", 145)]
+S1, S2 = X0 + 180, X0 + 325          # ends of the identity line and the main prompt
 P1 = ("user", "prompt 1", 110)
 ENV = ("system", "environment", 150)   # messages[1]: the environment and late tools, after the first prompt
 CALL, RESULT = ("assistant", "Read call", 120), ("user", "tool result", 130)
@@ -251,7 +251,7 @@ rows = [
     ("Request 1", "your first prompt", HEAD + [P1, ENV], 3, [], "writes everything"),
     ("Request 2", "the model called Read", HEAD + [P1, ENV, CALL, RESULT], 5, [5],
      "reads request 1, writes the Read call and its result"),
-    ("Request 3", "it answered, you asked again",
+    ("Request 3", "you asked again",
      HEAD + [P1, ENV, CALL, RESULT, ("assistant", "answer", 110), ("user", "prompt 2", 110)], 7, [7],
      "reads request 2, writes the answer and your next prompt"),
     ("A new session", "a different first prompt", HEAD + [("user", "another prompt", 170), ENV], 3, [],
@@ -261,13 +261,13 @@ prev_end = None
 for i, (name, sub, segs, nread, reply_idx, note) in enumerate(rows):
     y = 110 + i * 175
     b += t(40, y + 30, name, 23, INK, 700, "start")
-    b += t(40, y + 56, sub, 17, GREY, 400, "start")
+    b += t(40, y + 56, sub, 19, GREY, 400, "start")
     x = X0
     ends = []
     for j, (role, label, w) in enumerate(segs):
         b += seg(x, y, w, label, "write" if (i == 0 or j >= nread) and not (i == 3 and j < 3) else "read")
         if role:
-            b += t(x + w / 2, y - 10, role, 15, GREY, 400)
+            b += t(x + w / 2, y - 10, role, 18, GREY, 400)
         x += w
         ends.append(x)
     end = x
@@ -275,24 +275,17 @@ for i, (name, sub, segs, nread, reply_idx, note) in enumerate(rows):
         b += flag(fx, y)
     if i in (1, 2):
         b += arrow(f"M{end - 6} {y - 40}C{end - 60} {y - 78} {prev_end + 60} {y - 78} {prev_end + 4} {y - 42}", "g", True, 3)
-        b += t((end + prev_end) / 2, y - 82, f"finds request {i}'s entry", 17, GREY, 400, "middle")
+        b += t((end + prev_end) / 2, y - 82, f"finds request {i}'s entry", 19, GREY, 400, "middle")
     prev_end = end
     b += t(X0, y + 98, note, 19, GREY, 400, "start")
 b += step((S1 + S2) / 2, 50, ["2 fixed breakpoints"], "middle", INK)
-b += step(S2 + 170, 50, ["2 moving: the model's last reply and the last block"], "start", INK)
+b += step(S2 + 150, 50, ["up to 2 moving: the model's last reply and the last block"], "start", INK)
 ly = 800
 b += seg(40, ly, 120, "read", "read", 44) + t(172, ly + 29, "from the cache", 18, GREY, 400, "start")
 b += seg(420, ly, 120, "written", "write", 44) + t(552, ly + 29, "to the cache", 18, GREY, 400, "start")
 b += flag(820, ly + 44) + t(856, ly + 29, "a breakpoint: cache_control", 18, GREY, 400, "start")
 write("prompt-caching-markers", 1400, 880, "Fixed and moving breakpoints",
-      "Four requests, with the breakpoints Claude Code places. Two fixed breakpoints sit on the system prompt, after "
-      "system[1] and system[2], in every request. Request 1 sends tools, system, your first prompt and the environment message, "
-      "with a third breakpoint on its last block, and writes everything. Request 2 adds the model's Read call and the tool result, "
-      "with breakpoints on both, four in all; Anthropic walks back from the last one to request 1's entry, reads it, "
-      "and writes only the two new blocks. Request 3 adds the model's answer and your next prompt, again with a "
-      "breakpoint on each, reads request 2's entry and writes those two. A new session with a different first prompt "
-      "can't use the conversation's entries; it reads only the tools and system prompt through the fixed breakpoints "
-      "and writes its own prompt and the environment message again.", b)
+      "Four requests, with the breakpoints Claude Code places. Two fixed breakpoints sit on the system prompt, after the identity line and the main prompt, in every request. Request 1 sends the tools, the system prompt, your first prompt and the environment message, with a third breakpoint on its last block, and writes everything. Request 2 adds the model's Read call and the tool result, with breakpoints on both, four in all; Anthropic looks back from the last one to request 1's entry, reads it, and writes only the two new blocks. Request 3 adds the model's answer and your next prompt, again with a breakpoint on each, reads request 2's entry and writes those two. A new session with a different first prompt can't use the conversation's entries; it reads only the tools and system prompt through the fixed breakpoints and writes its own prompt and the environment message again.", b)
 
 # 7. Anatomy of Claude Code's first request
 b = ''
@@ -300,8 +293,8 @@ SCALE = 540 / 18354
 BX = 690
 parts = [
     ("tools", "20 definitions: 12 built in, 7 from MCP servers, 1 placeholder", 18354, False),
-    ("system[0]", "billing header with the Claude Code version", 24, False),
-    ("system[1]", '"You are Claude Code, Anthropic\'s official CLI for Claude."', 20, True),
+    ("system[0]", "billing header: it changes, but doesn't stop a read", 24, False),
+    ("system[1]", "the identity line: \"You are Claude Code, …\"", 20, True),
     ("system[2]", "the main prompt: harness, guidance, context management", 1707, True),
     ("messages[0], user", "block 1: a &lt;system-reminder&gt; with your email and git status", 360, False),
     ("", "block 2: your prompt, the only text you typed", 21, False),
@@ -309,9 +302,9 @@ parts = [
     ("", "3 tool_addition blocks: tools from a server that connected late", 756, True),
 ]
 for i, (name, sub, tok, marker) in enumerate(parts):
-    y = 60 + i * 92
+    y = [60, 156, 252, 348, 460, 530, 626, 714][i]          # a block with no name sits close to the message it belongs to
     b += t(40, y + 26, name, 22, INK, 700, "start", True) if name else ''
-    b += t(40, y + 54, sub, 17, INK if sub.startswith("block 2") else GREY, 700 if sub.startswith("block 2") else 400, "start")
+    b += t(40, y + (54 if name else 38), sub, 19, INK if sub.startswith("block 2") else GREY, 700 if sub.startswith("block 2") else 400, "start")
     w = max(4, tok * SCALE)
     typed = sub.startswith("block 2")
     b += (f'<rect x="{BX}" y="{y + 8}" width="{w:.0f}" height="46" rx="6" fill="{INK if typed else WRITE}" '
@@ -321,63 +314,116 @@ for i, (name, sub, tok, marker) in enumerate(parts):
     if marker:
         b += flag(BX + w, y + 8)
 # brackets: shared prefix vs this session
-for y0, y1, label in [(64, 418, "shared across sessions"), (430, 782, "this session")]:
+for y0, y1, label in [(64, 406, "shared across sessions"), (464, 772, "this session")]:
     b += f'<path d="M1330 {y0}h18V{y1}h-18" fill="none" stroke="{GREY}" stroke-width="2.5"/>'
-    b += f'<text x="1372" y="{(y0 + y1) / 2}" font-size="18" fill="{GREY}" text-anchor="middle" transform="rotate(90 1372 {(y0 + y1) / 2})">{label}</text>'
-b += t(40, 822, "32,653 tokens, all but 2 written to the cache with a 1-hour TTL. Tools and system sizes are measured; the rest are estimates.", 19, GREY, 400, "start")
-b += flag(40, 882) + t(76, 870, "a breakpoint, each with \"ttl\": \"1h\"", 18, GREY, 400, "start")
-write("prompt-caching-claude-code-request", 1400, 902, "What Claude Code sent on the first turn",
-      "The first request of an interactive Claude Code session, part by part, with bars sized by tokens. Tools: 20 "
-      "definitions, about 18,400 tokens. system[0], the billing header, about 20, no breakpoint. system[1], the identity "
-      "line, about 20, with a breakpoint. system[2], the main prompt, about 1,700, with a breakpoint. These are the same "
-      "for every session. Then this session's part: the first user message, in two blocks: a system-reminder with the "
-      "user's email and git status, about 360 tokens, then the prompt the user typed, about 20; a "
-      "system message with the environment, agent types, MCP instructions, skills and the date, about 11,400; and three "
-      "tool_addition blocks, about 750, with the moving breakpoint. 32,653 tokens in all, 32,651 of them written with a 1-hour TTL.", b)
+    b += f'<text x="1372" y="{(y0 + y1) / 2}" font-size="20" fill="{GREY}" text-anchor="middle" transform="rotate(90 1372 {(y0 + y1) / 2})">{label}</text>'
+b += t(40, 824, "32,653 tokens, all but 2 written to the cache with a 1-hour TTL. Tools and system sizes are measured; the rest are estimates.", 19, GREY, 400, "start")
+b += flag(40, 884) + t(76, 872, "a breakpoint, each with \"ttl\": \"1h\"", 18, GREY, 400, "start")
+write("prompt-caching-claude-code-request", 1400, 904, "What Claude Code sent on the first turn",
+      "The first request of an interactive Claude Code session, part by part, with bars sized by tokens. Tools: 20 definitions, about 18,400 tokens. system[0], the billing header, about 20, no breakpoint; it changes, but that doesn't stop a read. system[1], the identity line, about 20, with a breakpoint. system[2], the main prompt, about 1,700, with a breakpoint. These are shared across sessions. Then this session's part: the first user message, in two blocks: a system-reminder with the user's email and git status, about 360 tokens, then the prompt the user typed, about 20; a system message with the environment, agent types, MCP instructions, skills and the date, about 11,400; and three tool_addition blocks with tools from a server that connected late, about 760, with a breakpoint on the last. 32,653 tokens in all, 32,651 of them written with a 1-hour TTL.", b)
 
-# 8. Compaction, request by request, block by block, with the breakpoints from the capture
+# 8. Compaction, request by request, drawn to scale, with the breakpoints from the capture
 b = ''
-SCALE = 900 / 38500
-X0 = 330
-MIN = {"main prompt": 145, "reply": 90, "result": 90, "summarise": 120, "summary": 110, "answer": 100, "prompt": 100}
-HEAD = [("tools + identity", 18398, "read", True), ("main prompt", 1707, "read", True)]
+X0 = 340
+SCALE = 1000 / 36988          # the largest request, the compaction one, is 1000 px
+
+
+def bar(x, y, w, kind):
+    """A block too narrow for its label: the same colours as seg(), without the text."""
+    fill, edge = {"read": (READ, "#ffffff"), "write": (WRITE, ACC), "uncached": ("#ffffff", GREY)}[kind]
+    sw = 3 if w > 12 else 1.5
+    return f'<rect x="{x:.1f}" y="{y}" width="{w:.1f}" height="64" rx="{min(6, w / 3):.1f}" fill="{fill}" stroke="{edge}" stroke-width="{sw}"/>'
+
+
+# label, tokens, kind, breakpoint after it ("l": the flag points left), and for narrow blocks (label x, line, anchor)
+HEAD = [("tools + identity", 18398, "read", "r", None), ("main prompt", 1707, "read", "r", (806, 0, "end"))]
 rows = [
     ("Before /compact", "the last request of turn 2",
-     HEAD + [("the conversation", 13726, "read", False), ("reply", 640, "write", True), ("result", 96, "write", True)],
-     "reads 33,831, writes 736: the model's reply (a Bash call) and the tool result"),
-    ("The compaction request", "the same, plus an instruction",
-     HEAD + [("the conversation", 14218, "read", False), ("reply", 244, "write", True), ("summarise", 2177, "miss", False)],
-     "reads 34,567, writes 244, 2,177 at full price; no ttl on its breakpoints, so 5 minutes"),
-    ("After compaction", "the first request of the next turn",
-     HEAD + [("summary", 1056, "write", False), ("answer", 664, "write", True), ("prompt", 530, "write", False),
-             ("environment, again", 11623, "write", True)],
+     HEAD + [("the conversation", 13726, "read", "", None), ("Bash call", 640, "write", "l", (1240, 0, "end")),
+             ("tool result", 96, "write", "r", (1286, 0, "start"))],
+     "reads 33,831, writes 736: the model's Bash call and the tool result"),
+    ("Compaction", "the same, plus the final",
+     HEAD + [("the conversation", 14462, "read", "", None),
+             ("final answer", 244, "write", "r", (1246, 0, "end")),
+             ("instruction", 2177, "uncached", "", (1332, 0, "middle"))],
+     "reads 34,567, writes 244, pays full price for 2,177; its breakpoints have no ttl, so 5 minutes"),
+    ("After compaction", "the first request of turn 3",
+     HEAD + [("summary", 1056, "write", "", (888, 1, "end")), ("last answer", 664, "write", "r", (930, 1, "start")),
+             ("new prompt", 530, "write", "", (954, 0, "start")), ("environment, again", 11623, "write", "r", None)],
      "reads 20,105, writes 13,874: the summary, the last answer, your prompt, then the environment again"),
 ]
 for i, (name, sub, segs, note) in enumerate(rows):
-    y = 70 + i * 190
-    b += t(40, y + 30, name, 23, INK, 700, "start")
-    b += t(40, y + 58, sub, 17, GREY, 400, "start")
+    y = 70 + i * 225
+    b += t(40, y + 28, name, 23, INK, 700, "start")
+    b += t(40, y + 56, sub, 19, GREY, 400, "start")
+    if name == "Compaction":
+        b += t(40, y + 82, "answer and an instruction", 19, GREY, 400, "start")
     x = X0
-    for label, tok, kind, bp in segs:
-        w = max(tok * SCALE, MIN.get(label, 0))
-        b += seg(x, y, w, label, kind)
+    for label, tok, kind, bp, small in segs:
+        w = tok * SCALE
+        if small:
+            lx, line, anchor = small
+            cx, ly = x + w / 2, y + 100 + line * 26
+            b += bar(x, y, w, kind)
+            tip = "" if anchor == "middle" else f"L{lx + (-5 if anchor == 'start' else 5)} {ly - 6}"
+            b += f'<path d="M{cx:.1f} {y + 68}V{ly - 6 if line else y + 80}{tip}" fill="none" stroke="{GREY}" stroke-width="1.5"/>'
+            b += t(lx, ly, label, 19, INK, 700, anchor)
+        else:
+            b += seg(x, y, w, label, kind)
         x += w
+        if bp == "r":
+            b += flag(x, y)
+        elif bp == "l":
+            b += f'<path d="M{x:.1f} {y - 30}V{y}" stroke="{INK}" stroke-width="3"/><path d="M{x:.1f} {y - 30}l-22 7l22 7z" fill="{INK}"/>'
+    b += t(X0, y + 154, note, 19, GREY, 400, "start")
+ly = 750
+b += seg(40, ly, 120, "read", "read", 44) + t(172, ly + 29, "from the cache", 19, GREY, 400, "start")
+b += seg(370, ly, 120, "written", "write", 44) + t(502, ly + 29, "to the cache", 19, GREY, 400, "start")
+b += f'<rect x="680" y="{ly}" width="120" height="44" rx="8" fill="#ffffff" stroke="{GREY}" stroke-width="3"/>' + t(740, ly + 29, "uncached", 19, GREY, 700)
+b += t(812, ly + 29, "full price", 19, GREY, 400, "start")
+b += flag(970, ly + 44) + t(1006, ly + 29, "a breakpoint", 19, GREY, 400, "start") + t(1360, ly + 29, "Bars are to scale.", 19, GREY, 400, "end")
+write("prompt-caching-compaction", 1400, 826, "What /compact sends",
+      "Three requests, with bars drawn to scale by tokens and flags for the breakpoints. Every request has two fixed breakpoints, after the tools and identity line and after the main prompt. Before /compact, the last request of turn 2 reads the tools, the system prompt and the conversation, 33,831 tokens, and writes 736: the model's Bash call and the tool result, with a breakpoint on each. The compaction request reads all of that, 34,567 tokens, writes the model's final answer, 244 tokens, which has the last breakpoint, and pays full price for the 2,177-token summarise instruction after it. Its breakpoints have no ttl, so they last 5 minutes. After compaction, the next request reads only the tools and system prompt, 20,105 tokens, and writes 13,874: the summary, the last answer, the new prompt and the environment again, with breakpoints on the last answer and on the last block.", b)
+
+# 8b. Where each harness puts the folder, and what a new session can read
+b = ''
+X0 = 300
+FILL = {"all": (READ, "#ffffff", "#ffffff"), "folder": (WRITE, ACC, INK), "session": ("#ffffff", GREY, INK)}
+rows = [
+    ("Claude Code", "folder after the prompt",
+     [("tools", 110, "all", 0), ("identity", 120, "all", 1), ("main prompt", 170, "all", 1), ("your prompt", 150, "session", 0),
+      ("environment: folder, date", 290, "session", 1)],
+     [("any folder", 3, "writes the environment again")]),
+    ("pi", "folder in system prompt",
+     [("tools", 110, "all", 1), ("system prompt: skills, model, folder", 390, "folder", 1), ("your prompt", 150, "session", 1)],
+     [("same folder", 2, "writes only the prompt"), ("another folder", 1, "writes the system prompt again")]),
+    ("OpenCode", "folder in system prompt",
+     [("tools", 110, "all", 1), ("instructions", 160, "all", 1), ("skills, date, folder", 230, "folder", 1), ("your prompt", 150, "session", 1)],
+     [("same folder", 3, "writes only the prompt"), ("another folder", 2, "writes the skills, date and folder again")]),
+]
+y = 70
+for name, sub, segs, reads in rows:
+    b += t(40, y + 30, name, 23, INK, 700, "start") + t(40, y + 58, sub, 19, GREY, 400, "start")
+    x, ends = X0, []
+    for label, w, kind, bp in segs:
+        fill, edge, col = FILL[kind]
+        b += f'<rect x="{x}" y="{y}" width="{w}" height="64" rx="8" fill="{fill}" stroke="{edge}" stroke-width="3"/>' + t(x + w / 2, y + 39, label, 19, col, 700)
+        x += w
+        ends.append(x)
         if bp:
             b += flag(x, y)
-    b += t(X0, y + 98, note, 19, GREY, 400, "start")
-ly = 620
-b += seg(40, ly, 120, "read", "read", 44) + t(172, ly + 29, "from the cache", 18, GREY, 400, "start")
-b += seg(400, ly, 120, "written", "write", 44) + t(532, ly + 29, "to the cache", 18, GREY, 400, "start")
-b += seg(760, ly, 120, "uncached", "miss", 44) + t(892, ly + 29, "full price, no breakpoint", 18, GREY, 400, "start")
-b += flag(1150, ly + 44) + t(1186, ly + 29, "a breakpoint", 18, GREY, 400, "start")
-b += t(40, ly + 80, "Bars are to scale, except that short blocks are drawn wide enough for their labels.", 17, GREY, 400, "start")
-write("prompt-caching-compaction", 1520, 720, "What /compact sends",
-      "Three requests, with bars sized by tokens. Before /compact, the last request of turn 2 reads the tools, system "
-      "prompt and conversation from the cache and writes 736 new tokens. The compaction request is the same request "
-      "with a summarise instruction appended: it reads 34,567 tokens, writes 244 and pays full price for the 2,177-token "
-      "instruction, which has no breakpoint. After compaction, the next request still reads the tools and system prompt, "
-      "20,105 tokens, but the conversation is now a summary followed by the last answer and the new prompt, and the "
-      "environment message is sent again after them, so it writes 13,874 tokens.", b)
+    for k, (who, n, note) in enumerate(reads):
+        ry = y + 94 + k * 38
+        b += f'<path d="M{X0 + 2} {ry - 8}v16M{X0 + 2} {ry}H{ends[n - 1]}M{ends[n - 1]} {ry - 8}v16" fill="none" stroke="{INK}" stroke-width="3"/>'
+        b += t(ends[n - 1] + 16, ry + 7, f'<tspan font-weight="700" fill="{INK}">{who}</tspan>: reads this much, {note}', 19, GREY, 400, "start")
+    y += 146 + 38 * len(reads)
+ly = y - 6
+for lx, kind, label in [(40, "all", "same everywhere"), (330, "folder", "same in one folder"), (640, "session", "this session only")]:
+    fill, edge, _ = FILL[kind]
+    b += f'<rect x="{lx}" y="{ly}" width="54" height="40" rx="8" fill="{fill}" stroke="{edge}" stroke-width="3"/>' + t(lx + 68, ly + 27, label, 19, GREY, 400, "start")
+b += flag(930, ly + 40) + t(966, ly + 27, "a breakpoint", 19, GREY, 400, "start") + t(1360, ly + 27, "Not to scale.", 19, GREY, 400, "end")
+write("prompt-caching-new-session", 1400, ly + 76, "Where each harness puts the folder, and what a new session reads",
+      "The order of the blocks in the first request of each harness, with the breakpoints, and how much a new session can read. Claude Code: tools, identity line and main prompt, which are the same everywhere, with breakpoints after the identity line and the main prompt; then this session's prompt, then the environment with the folder and date, with the last breakpoint. A new session reads up to the main prompt, whatever the folder, and writes the environment again. pi: tools, the same everywhere; the system prompt with the folder, the same in one folder; then the prompt; a breakpoint after each. A new session in the same folder reads up to the system prompt; in another folder it reads only the tools. OpenCode: tools and its own instructions, the same everywhere; then the skills, date and folder, the same in one folder on one day; then the prompt; a breakpoint after each. A new session in the same folder reads all but the prompt; in another folder it reads the tools and the instructions.", b)
 
 # 9. A prompt becomes tokens, and each layer gives every token a query, a key and a value
 b = ''
