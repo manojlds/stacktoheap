@@ -1,4 +1,4 @@
-"""Diagrams for src/content/blog/prompt-caching-part-4.mdx. Run: python3 scripts/diagrams/prompt-caching-part-4.py"""
+"""Diagrams for src/content/blog/prompt-caching-part-5.mdx. Run: python3 scripts/diagrams/prompt-caching-part-5.py"""
 from lib import *
 
 # The setup: script -> LiteLLM -> recording proxy -> OpenAI / Anthropic

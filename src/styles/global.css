@@ -184,10 +184,19 @@
 
 /* On phones a wide table scrolls in its own box instead of widening the page. */
 @media (max-width: 640px) {
+  /* Nothing else may scroll the page sideways. Set on both, so body clips itself rather than passing it to the
+     viewport; clip, unlike hidden, keeps the sticky header working. */
+  html,
+  body {
+    overflow-x: clip;
+  }
+
   .prose :where(table):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
     display: block;
     max-width: 100%;
     overflow-x: auto;
+    /* A swipe that reaches the table's edge stops there. */
+    overscroll-behavior-x: contain;
   }
 }
 

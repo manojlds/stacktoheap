@@ -1,10 +1,10 @@
 ---
-title: "Prompt Caching, Part 4: Through an AI Gateway"
-excerpt: "AI gateways such as LiteLLM give every model one API, usually OpenAI's older Chat Completions. What happens to prompt caching when requests to OpenAI and Anthropic go through one: with and without cache breakpoints, with thinking, and with Codex and pi."
-date: 2026-12-10
-reading_time: 9 mins
+title: "Prompt Caching, Part 4: pi and OpenCode"
+excerpt: "Two open-source harnesses, pi and OpenCode, recorded on both Anthropic and OpenAI: where they put their cache breakpoints, what a new session can still read on each provider, and how they keep the cache warm during a long tool call or a pause."
+date: 2026-12-09
+reading_time: 13 mins
 categories: [ai, developer-tools]
-tags: [prompt-caching, litellm, openai, anthropic, agents]
+tags: [prompt-caching, pi, opencode, anthropic, openai, agents]
 hero_image: /images/prompt-caching-deep-dive-hero.png
 series:
   name: "Prompt Caching Deep Dive"
@@ -13,243 +13,243 @@ comments: true
 draft: false
 ---
 
+[Part 2](/blog/2026/12/09/prompt-caching-part-2) and [Part 3](/blog/2026/12/09/prompt-caching-part-3) each followed a provider's own harness: Claude Code on Anthropic and Codex on OpenAI. This part looks at two open-source coding agents that work with either: [pi](https://github.com/earendil-works/pi) 1.10 and [OpenCode](https://opencode.ai) 2.5.1.
 
-[Part 2](/blog/2026/12/09/prompt-caching-part-2) and [Part 3](/blog/2026/12/09/prompt-caching-part-3) followed harnesses that talk straight to their own provider: Claude Code to Anthropic, Codex and pi to OpenAI. Each harness speaks its provider's own API and sets up caching the way that provider wants.
+The two providers ask for different things. On Anthropic, the harness has to mark what to cache with breakpoints. On OpenAI, caching is on by default, and the harness chooses a key that decides which requests share it. I recorded both harnesses on both providers, through the same proxy and with the same two prompts in the same small repo as before. Then I looked at something Claude Code didn't do in my recordings: refreshing the cache before it expires.
 
-Many apps work differently. They send every request through an AI gateway, a proxy that sits between the app and the providers. The app writes each request once, in one format, and the gateway translates it for whichever model it goes to. Gateways often add routing, fallbacks and cost tracking too.
+# On Anthropic
 
-That one format is usually OpenAI's Chat Completions. It is OpenAI's older API, and OpenAI now recommends Responses for new projects. But Chat Completions came first and became the common format: many providers offer an endpoint compatible with it, and most client libraries speak it.
+Both ran Claude Haiku 5.5 through their `anthropic` provider with an API key. They follow Claude Code's design: a fixed start with breakpoints on it, and one breakpoint that moves with the conversation. They differ in what they put in the fixed start:
 
-So does prompt caching still work when every request is written in Chat Completions and translated on the way? I tested it with one widely used gateway, [LiteLLM](https://github.com/BerriAI/litellm).
+| | Claude Code | pi | OpenCode |
+|---|---|---|---|
+| Tools and system prompt | about 20,100 tokens | about 3,000 | about 11,000 |
+| Breakpoints | 4: identity line, main prompt, the model's reply, last block | 3 with an API key: last real tool, system prompt, last block | 4: last tool, first system block, last system block, last block |
+| The folder | in a message | in the system prompt | in the system prompt |
+| The date | in a message | not in the system prompt | in the system prompt |
+| Effort | a system message, and the top-level setting | a system message; the top-level setting stays at `low` | not sent unless you choose one |
+| Entry lifetime | 1 hour | 5 minutes; 1 hour with `PI_CACHE_RETENTION=long` | 5 minutes; 1 hour with `settings.cache.ttl` |
 
-The short answer:
+pi's first request, cut down, with its breakpoints highlighted:
 
-- **On OpenAI, yes, with nothing to do.** OpenAI caches any request that is long enough on its own.
-- **On Claude, no, unless the request asks for it.** A plain Chat Completions request is cached by OpenAI and not by Anthropic. The app, or the gateway, has to add cache breakpoints.
-- **LiteLLM carries over what each provider needs.** Breakpoints reach Claude intact, and thinking and reasoning go back to both. Two of OpenAI's own cache settings make a Claude request fail.
-
-# The setup
-
-<img src="/images/prompt-caching-gateway-setup.png" width="1400" alt="The setup. A script plays the app and sends Chat Completions requests to LiteLLM, the AI gateway. LiteLLM translates each request into the provider's own format and sends it on through a recorder, which saves every request, to OpenAI (Chat Completions or Responses API) or Anthropic (Messages API). Replies come back to the script translated back into Chat Completions format." style="display:block;margin:0 auto;border-radius:12px;" />
-
-A script plays the app and sends Chat Completions requests to LiteLLM 1.113.0, running on my machine. Behind LiteLLM, a recorder saves every request it sends on, so we can see exactly what each provider received.
-
-The script sends one conversation, the way an agent would: a long system prompt (about 11,000 words), a question, a few tool calls with their results, and a second question. That's five requests, each one the previous request plus the new messages. The conversation is scripted: the tool calls and their results are written into it, not chosen by the model. Every request has tools, and reasoning at a low setting, as an agent's would. On OpenAI that setting turns reasoning on. On Claude, thinking stayed off in these runs, and a later section turns it on.
-
-The script runs this conversation three ways on each model:
-
-- **plain:** no cache settings. Most Chat Completions code looks like this.
-- **key:** a `prompt_cache_key` on every request, OpenAI's label for a cache.
-- **breakpoints:** a `cache_control` breakpoint on the system prompt and on the last message, Anthropic's way to ask for caching.
-
-Each run starts its system prompt with a random id, so no run can read a cache left by an earlier one. That id is also why the same request can differ by a few tokens from one run to the next.
-
-The script is [`experiments/litellm-chat.mjs`](https://github.com/manojlds/prompt-cache-deepdive/blob/main/experiments/litellm-chat.mjs), and the LiteLLM config is [`litellm/config.chat.yaml`](https://github.com/manojlds/prompt-cache-deepdive/blob/main/litellm/config.chat.yaml).
-
-# The same request, cached differently
-
-Each cell shows how much of a request was read from the cache, out of the whole request. The same text is about 11,000 tokens for OpenAI's models and 16,000 for Claude, because their tokenizers differ.
-
-## plain
-
-| Request | GPT-6 Luna | GPT-5.6 Luna | GPT-5.4 mini | Claude Haiku 5.5 |
-|---|---:|---:|---:|---:|
-| 1. Question | 0 of 11,278 | 0 of 11,279 | 0 of 11,279 | 0 of 16,041 |
-| 2. After a tool call | 11,275 of 11,557 | 11,276 of 11,558 | 11,136 of 11,558 | 0 of 16,444 |
-| 3. After another | 11,554 of 11,836 | 11,555 of 11,837 | 11,392 of 11,837 | 0 of 16,865 |
-| 4. Second question | 11,833 of 12,051 | 11,834 of 12,052 | 11,776 of 12,052 | 0 of 17,155 |
-| 5. After a tool call | 12,048 of 12,330 | 12,049 of 12,331 | 11,904 of 12,331 | 0 of 17,567 |
-
-OpenAI cached on its own. From the second request on, each request read almost everything the one before it had sent. GPT-5.4 mini, an older model, read a little less, in steps of 128 tokens.
-
-Claude read nothing, on every request. Each one paid full price for the whole conversation.
-
-## key
-
-On OpenAI, the key changed nothing: every cell matched plain to within two tokens.
-
-On Claude, the first request failed, so the conversation stopped there. LiteLLM refused it: "anthropic does not support parameters: ['prompt_cache_key']". With LiteLLM's `drop_params` setting on, which drops settings a provider doesn't support, it removes the key instead, and the request is just a plain one: 0 read.
-
-## breakpoints
-
-| Request | GPT-6 Luna | GPT-5.6 Luna | GPT-5.4 mini | Claude Haiku 5.5 |
-|---|---:|---:|---:|---:|
-| 1. Question | 0 of 11,279 | 0 of 11,278 | 0 of 11,279 | 0 of 16,038 |
-| 2. After a tool call | 11,276 of 11,558 | 11,275 of 11,557 | 11,136 of 11,558 | 16,034 of 16,441 |
-| 3. After another | 11,555 of 11,837 | 11,554 of 11,836 | 11,392 of 11,837 | 16,439 of 16,862 |
-| 4. Second question | 11,834 of 12,052 | 11,833 of 12,051 | 11,776 of 12,052 | 16,860 of 17,152 |
-| 5. After a tool call | 12,049 of 12,331 | 12,048 of 12,330 | 11,904 of 12,331 | 17,148 of 17,564 |
-
-OpenAI gave the same numbers again. Claude now cached like OpenAI.
-
-By LiteLLM's own cost tracking, the five plain Claude requests cost $0.0084, and the five with breakpoints $0.0029. The longer the conversation, the bigger the gap.
-
-# Why the providers differ
-
-The two providers decide what to cache in different ways.
-
-**Anthropic caches only up to a breakpoint.** A breakpoint is a `cache_control` field on a block of the request. Anthropic caches everything up to that block. A request without one isn't cached at all. Part 2 showed Claude Code setting four of them.
-
-**OpenAI places the breakpoint for you.** From GPT-5.6 on, OpenAI also caches up to breakpoints, and by default it puts one at the end of the latest message itself. This is called implicit mode. Older models cache at fixed intervals instead. Either way, a plain request is cached.
-
-OpenAI has a few cache settings, and Chat Completions accepts them too:
-
-| Setting | What it does |
-|---|---|
-| `prompt_cache_key` | A label for the cache. On GPT-5.6 and later, a request reads only what was written under the same label. |
-| `prompt_cache_retention` | How long the cache lasts, on models before GPT-5.6. |
-| `prompt_cache_options` | On GPT-5.6 and later, how long what you write lasts (30 minutes, or 12 hours on Responses only), and whether you set breakpoints yourself (explicit mode). |
-| `prompt_cache_breakpoint` | A breakpoint you set yourself, in explicit mode. |
-
-None of these is needed for caching to work, as the results above show.
-
-`prompt_cache_breakpoint` is OpenAI's own field. The script uses Anthropic's instead, `cache_control`, which LiteLLM accepts for every provider. What LiteLLM does with OpenAI's field comes below.
-
-# From the script to the provider
-
-LiteLLM doesn't pass the script's request on as it is. It rewrites it into each provider's own format. Here is how each part of the script's request came out at each provider, taken from the recorder. OpenAI received a Responses API request, not a Chat Completions one. A section below says why.
-
-| The script sent (Chat Completions) | Anthropic received | OpenAI received |
-|---|---|---|
-| the `messages` list | `system` and `messages` | an `input` list, on the Responses API |
-| the system message | the separate `system` field | a `system` message in `input` |
-| a user message | a `user` message | a `user` message |
-| an assistant message with `tool_calls` | an `assistant` message with a `tool_use` block | a `function_call` item |
-| a `tool` message with the result | a `tool_result` block in a `user` message | a `function_call_output` item |
-| `cache_control` on the system prompt | **kept**, on the `system` text | **removed** |
-| `cache_control` on the last message | **kept**, on the text in the `tool_result` | **removed** |
-| `prompt_cache_key` | **refused**: the request failed | **kept** |
-| OpenAI's own breakpoint, `prompt_cache_breakpoint` | **turned into** `cache_control` on the same text | **kept** |
-| `prompt_cache_options` (for OpenAI's explicit mode) | **passed on, and refused** by Anthropic | **kept** |
-
-The rows with bold cells are the ones that matter for caching:
-
-- **Anthropic got both breakpoints,** each on the same text the script put it on. That's why the breakpoints version cached on Claude.
-- **OpenAI got no breakpoints.** It didn't need them: it placed its own at the end of the latest message, as in the plain version.
-- **The key reached only OpenAI.** Anthropic has no such field, so LiteLLM refused the request rather than send it.
-- **OpenAI's own breakpoint reaches Claude, but its options don't.** The last two rows come from a separate test that sent OpenAI's explicit-mode fields instead of `cache_control`. LiteLLM passed both to OpenAI unchanged. For Claude it turned the breakpoint into `cache_control`, but it also passed `prompt_cache_options` on, and Anthropic rejected the request, even with `drop_params` on. Without `prompt_cache_options`, the request went through and Claude cached.
-
-## Request 2, cut down
-
-The script sent this to LiteLLM in the breakpoints version. The tools and the long text are left out. The two highlighted lines carry the breakpoints. On the system and tool messages, `content` is a list of text blocks and not a plain string, so that `cache_control` has a block to sit on:
-
-```json {4,7}
+```json {5,9,13}
 {
-  "model": "…",
-  "messages": [
-    { "role": "system", "content": [{ "type": "text", "text": "…", "cache_control": { "type": "ephemeral" } }] },
-    { "role": "user", "content": "Question 1. …" },
-    { "role": "assistant", "tool_calls": [{ "id": "call_1", "type": "function", "function": { "name": "read_notes", "arguments": "{\"page\":1}" } }] },
-    { "role": "tool", "tool_call_id": "call_1", "content": [{ "type": "text", "text": "…", "cache_control": { "type": "ephemeral" } }] }
+  "model": "claude-haiku-5-5",
+  "tools": [
+    { "name": "read", "…": "…" }, { "name": "bash", "…": "…" }, { "name": "edit", "…": "…" },
+    { "name": "write", "…": "…", "cache_control": { "type": "ephemeral" } },
+    { "name": "__pi_deferred_placeholder__", "description": "Reserved placeholder. Never available. Never call this.", "defer_loading": true }
   ],
-  "reasoning_effort": "low"
-}
-```
-
-Anthropic received this. Both breakpoints are still there:
-
-```json {2,8}
-{
-  "system": [{ "type": "text", "text": "…", "cache_control": { "type": "ephemeral" } }],
+  "system": [
+    { "type": "text", "text": "You are a coding assistant running inside pi, a coding agent harness. … <skills> … <model> … <cwd> …", "cache_control": { "type": "ephemeral" } }
+  ],
   "messages": [
-    { "role": "user", "content": [{ "type": "text", "text": "Question 1. …" }] },
-    { "role": "assistant", "content": [{ "type": "tool_use", "id": "call_1", "name": "read_notes", "input": { "page": 1 } }] },
     { "role": "user", "content": [
-      { "type": "tool_result", "tool_use_id": "call_1",
-        "content": [{ "type": "text", "text": "…", "cache_control": { "type": "ephemeral" } }] }
-    ]}
-  ]
+      { "type": "text", "text": "Read stats.py and tell me in one sentence what median does with an empty list.", "cache_control": { "type": "ephemeral" } }
+    ] },
+    { "role": "system", "content": [], "output_config": { "effort": "medium" } }
+  ],
+  "thinking": { "type": "adaptive", "display": "summarized", "block_binding": { "prefix_mismatch_behavior": "drop_block" } },
+  "output_config": { "effort": "low" },
+  "max_tokens": 128000,
+  "stream": true
 }
 ```
 
-OpenAI received this. The breakpoints are gone:
+And OpenCode's:
 
-```json
+```json {5,8,11,14}
+{
+  "model": "claude-haiku-5-5",
+  "tools": [
+    { "name": "edit", … }, … ten more …,
+    { "name": "execute", …, "cache_control": { "type": "ephemeral" } }
+  ],
+  "system": [
+    { "type": "text", "text": "You are an AI agent running in OpenCode, …", "cache_control": { "type": "ephemeral" } },
+    { "type": "text", "text": "# Your Model\n- Name: Claude Haiku 5.5 …" },
+    { "type": "text", "text": "# Code Mode … <available_skills> … Today's date: Sat Dec 12 2026 … <env> Working directory: … </env>" },
+    { "type": "text", "text": "When you create a worktree …", "cache_control": { "type": "ephemeral" } }
+  ],
+  "messages": [
+    { "role": "user", "content": [ { "type": "text", "text": "Read stats.py and tell me …", "cache_control": { "type": "ephemeral" } } ] }
+  ],
+  "thinking": { "type": "adaptive", "block_binding": { "prefix_mismatch_behavior": "drop_block" } },
+  "max_tokens": 128000
+}
+```
+
+A few things in those requests that the table leaves out:
+
+- **OpenCode's system prompt is in layers.** The breakpoint on the tools and the one on the first system block, its own instructions, cover what is the same everywhere. The breakpoint on the last system block covers the skills, the date and the folder, which are the same in this folder today.
+- **pi's last breakpoint isn't on the last message.** After each user message pi adds a system message that only sets the effort. It has no content to put a breakpoint on, so the breakpoint goes on the user message before it.
+- **`block_binding`**, which both send, asks Anthropic to drop a thinking block that no longer fits the conversation instead of refusing the request.
+- **OpenCode sends a second request to name the session.** It has no tools, thinking off and its own short system prompt, so it shares nothing with the main requests.
+
+## Turn by turn
+
+Both behaved as Claude Code did. The first request wrote everything, 3,088 tokens on pi and 11,129 on OpenCode. Each request after it read the whole previous one and wrote only what was new, 150 to 240 tokens. The model's `thinking` block, with its signature, went back unchanged in the later requests. pi made four requests. At Haiku 5.5's prices (a 5-minute write at 1.25×, a read at 0.1×), they cost the same as about 5,500 uncached tokens, against about 13,400 without caching.
+
+## A new session
+
+This is where it matters which side of the prompt the folder is on:
+
+<img src="/images/prompt-caching-new-session.png" width="1400" alt="The order of the blocks in the first request of each harness, with the breakpoints, and how much a new session can read. Claude Code: tools, identity line and main prompt, which are the same everywhere, with breakpoints after the identity line and the main prompt; then this session's prompt, then the environment with the folder and date, with the last breakpoint. A new session reads up to the main prompt, whatever the folder, and writes the environment again. pi: tools, the same everywhere; the system prompt with the folder, the same in one folder; then the prompt; a breakpoint after each. A new session in the same folder reads up to the system prompt; in another folder it reads only the tools. OpenCode: tools and its own instructions, the same everywhere; then the skills, date and folder, the same in one folder on one day; then the prompt; a breakpoint after each. A new session in the same folder reads all but the prompt; in another folder it reads the tools and the instructions." style="display:block;margin:0 auto;border-radius:12px;" />
+
+I started new sessions a minute or two after the first:
+
+| Harness | New session | First request read | Wrote |
+|---|---|---:|---:|
+| pi | same folder, a new prompt | 2,992 | 86 |
+| pi | same folder, the same prompt | 3,078 | 0 |
+| OpenCode | same folder, a new prompt | 11,033 | 86 |
+| OpenCode | another folder | 5,416 | 5,705 |
+
+In the same folder, a new session read the tools and the whole system prompt and wrote only its own prompt. Claude Code's new session in Part 2 wrote 9,817 tokens, because its environment message comes after the prompt. With the folder in the system prompt, pi and OpenCode write almost nothing.
+
+The downside is in the last row. In another folder, OpenCode's third system block differed, so the session read up to the breakpoint before it, 5,416 tokens, and wrote the rest again. That is what the breakpoint on the first system block is for. I didn't wait for midnight, but the date is in the same block as the folder, so a session started just after midnight should look like that row, if the entries from before midnight are still alive.
+
+With 5-minute entries, all of this only works for sessions started soon after one another.
+
+## Changing the thinking level and the lifetime
+
+pi calls effort the thinking level, and changing it works as in Claude Code. I ran the second prompt with `--thinking high`: pi added a system message with `"effort": "high"`, sent the earlier thinking block back unchanged, and the request read all 3,277 tokens cached so far. Turning thinking off did not work. With `--thinking off`, pi 1.10 sent `"thinking": { "type": "disabled" }`, and left out the `block_binding` part of `thinking`, the top-level effort and every effort message it had sent before. Anthropic refused the request: "Invalid `signature` in `thinking` block. The block is bound to a different conversation."
+
+One more pi session, started seconds after the others with `PI_CACHE_RETENTION=long`, read nothing and wrote all 3,074 tokens again, as 1-hour entries. The 5-minute entries for the same tools and system prompt were still live, but they didn't count. [Anthropic's rule](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#mixing-different-ttls) is that a hit on a 5-minute entry is ignored if a 1-hour breakpoint later in the request misses. The breakpoint on the new prompt missed, so the hits before it were ignored. So the first new prompt after switching to 1-hour entries costs one full write. The other direction works: in Part 2, Claude Code's compaction request had 5-minute breakpoints and still read the session's 1-hour entries.
+
+# On OpenAI
+
+On OpenAI neither harness places a breakpoint. Both leave it to implicit mode, which puts one at the end of each request, and both use the Responses API. I ran them on `gpt-6-luna` with an API key.
+
+## What pi sends
+
+Its first request, cut down:
+
+```json {7,11}
 {
   "model": "gpt-6-luna",
   "input": [
-    { "type": "message", "role": "system", "content": [{ "type": "input_text", "text": "…" }] },
-    { "type": "message", "role": "user", "content": [{ "type": "input_text", "text": "Question 1. …" }] },
-    { "type": "function_call", "call_id": "call_1", "name": "read_notes", "arguments": "{\"page\":1}" },
-    { "type": "function_call_output", "call_id": "call_1", "output": [{ "type": "input_text", "text": "…" }] }
+    { "type": "additional_tools", "role": "developer", "tools": [ "read", "bash", "edit", "write" ] },
+    { "role": "developer", "content": "You are a coding assistant running inside pi, a coding agent harness. …" },
+    { "role": "user", "content": "What does median in stats.py do with an empty list?" },
+    { "type": "configuration_update", "reasoning": { "effort": "medium" } }
   ],
-  "reasoning": { "effort": "low" }
+  "reasoning": { "effort": "medium", "summary": "auto" },
+  "include": [ "reasoning.encrypted_content" ],
+  "prompt_cache_key": "0bf2e289-440d-4aa8-95d3-9d2113bac4d0",
+  "store": false,
+  "stream": true
 }
 ```
 
-On the next request, the script moves its second breakpoint to the new last message, and the first stays on the system prompt. That's the pattern Part 2 found in Claude Code, in its simplest form: a fixed breakpoint and a moving one.
+It is built like Codex's, only much smaller: four tools and a short system prompt, about 1,600 tokens. Two things differ:
 
-## Why OpenAI got a Responses request
+- **The reasoning effort is an item.** pi keeps the top-level `reasoning.effort` fixed at `medium` and puts the level you chose in a `configuration_update` item at the end of each request. Changing the level adds an item instead of changing the request's settings. OpenAI's docs give this item as the way to change effort without rewriting the prefix. It is the same trick as Claude Code's `output_config` system message.
+- **The key and the session headers carry the session id.** pi sends `prompt_cache_key`, a `session-id` header and `x-client-request-id`, all set to the session's id.
 
-The script called Chat Completions, but OpenAI received a Responses API request. LiteLLM switched APIs on the way, and turned each answer back into a Chat Completions reply, so the app never sees it.
+The same pattern followed:
 
-It did this because of the reasoning. These OpenAI requests had tools and reasoning on. OpenAI's Chat Completions doesn't accept that mix on newer models: its docs say `gpt-6-luna` takes tools there only with reasoning off. LiteLLM's code applies this from GPT-5.4 on.
+| Request | Input | Read | Written | Uncached |
+|---|---:|---:|---:|---:|
+| Turn 1 | 1,591 | 0 | 1,588 | 3 |
+| Turn 1, after a tool call | 1,644 | 1,588 | 53 | 3 |
+| Turn 1, after another tool call | 1,744 | 1,641 | 100 | 3 |
+| Turn 2, a new process | 1,807 | 1,741 | 63 | 3 |
+| Turn 2, after the edit | 1,959 | 1,804 | 152 | 3 |
 
-With reasoning off, LiteLLM kept the request on Chat Completions. Then the breakpoints reached OpenAI unchanged, and OpenAI ignored them. The cache behaved the same either way, so breakpoints do no harm on OpenAI.
+pi has settings for the cache, which Codex doesn't:
 
-## Letting the gateway add the breakpoints
+- **`PI_CACHE_RETENTION=long`** sends `prompt_cache_retention: "24h"` on models before GPT-5.6. On newer ones it sends `prompt_cache_options: {"ttl": "30m"}`, which is the default lifetime anyway, not the 12-hour one.
+- **`notices.cacheMisses`** shows a notice when a response pays again for a large part of the cache, such as after a model switch or a long pause.
 
-The script doesn't have to send breakpoints at all. LiteLLM can add them itself, for every request to a model, with `cache_control_injection_points` in its config:
+## What OpenCode sends
 
-```yaml
-- model_name: claude-haiku-5-5
-  litellm_params:
-    model: anthropic/claude-haiku-5-5
-    api_key: os.environ/ANTHROPIC_API_KEY
-    cache_control_injection_points:
-      - location: message
-        role: system
-      - location: message
-        index: -1
-```
+Its first request, cut down:
 
-The first entry puts a breakpoint on the system prompt. The second, `index: -1`, puts one on the last message, so it moves with the conversation. I sent the plain version to a model set up this way: Anthropic received a breakpoint on the system prompt and one on the last message, and it cached the same way as the breakpoints version.
-
-Don't use `role: user` for the moving breakpoint. It puts breakpoints on user messages starting from the oldest, so once Anthropic's limit of 4 is reached, new turns get none.
-
-# Thinking and reasoning
-
-When a model thinks before answering, both providers want that thinking sent back on the next request (Parts 2 and 3 covered why). Chat Completions has no field for it. LiteLLM adds one to the assistant message it returns: `thinking_blocks` for Claude, and `reasoning_items` for OpenAI's encrypted reasoning.
-
-```json
+```json {3,5,10}
 {
-  "role": "assistant",
-  "content": "…",
-  "thinking_blocks": [{ "type": "thinking", "thinking": "…", "signature": "…" }]
+  "model": "gpt-6-luna",
+  "tools": [ "glob", "grep", "patch", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "execute" ],
+  "input": [
+    { "role": "developer", "content": "You are an AI agent running in OpenCode, … Today's date: Sat Dec 12 2026 … <env> Working directory: … </env> …" },
+    { "role": "user", "content": "What does median in stats.py do with an empty list?" }
+  ],
+  "text": { "verbosity": "low" },
+  "include": [ "reasoning.encrypted_content" ],
+  "prompt_cache_key": "ses_d941606b7ffeS6Ho8YPi81jTYc",
+  "store": false,
+  "stream": true
 }
 ```
 
-If the app sends that message back as it came, LiteLLM turns the field back into the provider's own format. I tested it with a second script, [`experiments/litellm-chat-live.mjs`](https://github.com/manojlds/prompt-cache-deepdive/blob/main/experiments/litellm-chat-live.mjs), which runs a real tool loop with Claude Sonnet 5.5 thinking at medium effort:
+- **The tools are in the `tools` field,** not in an `additional_tools` item as with Codex and pi.
+- **One developer message holds everything:** OpenCode's instructions, the installed skills, the date and the folder. It is about 6,900 tokens with the tools.
+- **No reasoning setting.** The request leaves `reasoning` out, so there is no effort to change.
+- **The key is the session id.** The same id goes in the `x-session-id` and `x-session-affinity` headers.
+- **A second request names the session.** It is under the 1,024-token minimum, so it is never cached.
 
-| Request | Input | Read | Thinking in the reply |
-|---|---:|---:|---:|
-| 1. Read pages 1 and 2 | 15,830 | 0 | 0 |
-| 2. After the tool calls | 16,684 | 15,826 | 1,822 |
-| 3. Read page 3 | 18,616 | 16,682 | 0 |
-| 4. After the tool call | 19,036 | 18,612 | 717 |
+The same pattern followed:
 
-The model thought only before its two answers, not before calling a tool. The thinking reached Anthropic intact, encrypted signature and all, and each request read all of the one before. GPT-6 Luna's reasoning went back the same way.
+| Request | Input | Read | Written | Uncached |
+|---|---:|---:|---:|---:|
+| Turn 1 | 6,873 | 0 | 6,870 | 3 |
+| Turn 1, after a tool call | 6,954 | 6,870 | 81 | 3 |
+| Turn 1, after another tool call | 7,071 | 6,951 | 117 | 3 |
+| Turn 2, a new process | 7,134 | 7,068 | 63 | 3 |
+| Turn 2, after two tool calls | 7,308 | 7,131 | 174 | 3 |
+| Turn 2, after the edit | 7,551 | 7,305 | 243 | 3 |
 
-Many apps keep only an assistant message's standard fields, `role`, `content` and `tool_calls`, and so drop the thinking. I tried that too. The cache still worked. Part 2 showed that removing a thinking block from an earlier request breaks the prefix, but here the thinking was dropped from the start, so it was never part of a request and nothing earlier changed. The cost is that the model no longer sees its own earlier reasoning, and that can make its answers worse. One case I didn't test: thinking that comes before a tool call in the same turn, which Anthropic expects back.
+Two more requests in turn 2 went the same way. In my runs OpenCode only added to the conversation. Its source says a new date or folder is added as a `<system-update>` message, so the start still doesn't change.
 
-# Harnesses through LiteLLM
+## A new session
 
-A harness can use LiteLLM too. I pointed Codex and pi at it, with the same prompts as Part 3. Here LiteLLM had little to translate, because both already speak OpenAI's Responses API:
+On OpenAI a request reads only entries written under its own `prompt_cache_key`, and both harnesses use the session's id as the key. So a new session reads nothing, even in the same folder with the same prompt. pi wrote its 1,588 tokens again, and OpenCode its 6,870.
 
-- **The requests reached OpenAI unchanged,** apart from the harnesses' own headers, which LiteLLM drops. On the API the cache doesn't use them: it goes by `prompt_cache_key`, which is in the body.
-- **Codex's WebSocket connection worked.** LiteLLM opened its own to OpenAI.
-- **The cache matched the direct runs.** Each request read everything the one before wrote.
+On Claude, the same OpenCode read 11,033 tokens in a new session and wrote 86. The harness builds its prompt the same way on both. What differs is the key.
+
+# Keeping the cache warm
+
+An entry that nobody reads for 5 minutes is gone, and a long tool call or a pause can easily last that long. Both pi and OpenCode can refresh an entry before it expires. Claude Code sent no refresh requests in my recordings. It uses 1-hour entries instead.
+
+## pi: replay the last request
+
+After each request, pi sets a timer for 90% of the entry's lifetime, 4.5 minutes for a 5-minute entry. When the timer fires, it sends the last request again with `max_tokens` set to 1. That is a cache read, and a read restarts the entry's clock.
+
+A refresh is billed as a read of the whole prompt, so pi only sends one when it expects to save at least $0.05. It works that out from the model's prices and the size of the prompt.
+
+Take a 60,000-token prompt on Sonnet 5.5, where a million input tokens cost $2, a 5-minute write $2.50 and a read $0.10. If the entry expires, the next request writes it again for $0.15. If it is still there, the next request reads it for $0.006. So a refresh, which is one more $0.006 read, saves about $0.14, but only if a next request comes. If none does, the refresh was paid for nothing.
+
+- **While the agent is running**, for example during a long tool call, pi assumes the next request will come, so it counts the whole saving. That reaches $0.05 at about 22,000 tokens on Sonnet 5.5, and about 11,000 on Opus 5.5.
+- **While it waits for you**, pi assumes a 15% chance that you come back before the entry expires, so it counts 15% of the difference between a write and a read, less the full cost of the refresh. For the 60,000 tokens the difference is $0.15 − $0.006, or $0.144. That gives 0.15 × $0.144 − $0.006, about $0.016, so pi doesn't refresh. It takes about 192,000 tokens on Sonnet 5.5, and about 96,000 on Opus 5.5.
+
+pi stops 30 minutes after your last real request started if it is waiting, or after an hour if it is still running. It only refreshes for models that have a cache lifetime in pi's catalog, which the Claude models on its `anthropic` provider do. The setting is `cacheWarming`. The default, `idle`, refreshes both while the agent runs and while it waits for you. `streaming` refreshes only while it runs, and `off` turns it off.
+
+To see it work, I gave pi a tool call longer than 5 minutes. On Sonnet 5.5, I asked it to read three text files, run `sleep 330` and then answer. I did that twice, once with the default setting and once with `cacheWarming` off:
+
+| Request | Warming on: read | wrote | Warming off: read | wrote |
+|---|---:|---:|---:|---:|
+| After reading the files | 3,141 | 58,141 | 3,141 | 58,318 |
+| The refresh, 4.5 minutes later, `max_tokens: 1` | 61,282 | 0 | – | – |
+| After the sleep, 5.5 minutes later | 61,282 | 82 | 1,310 | 60,231 |
+
+With warming on, the refresh read all 61,282 tokens, and the request after the sleep read them again. With it off, that request found its entry expired and wrote 60,231 tokens again. At Sonnet 5.5's prices, the refresh cost $0.006 and saved a $0.15 write.
+
+The 1,310 tokens the second session did read are the tool definitions. The two sessions ran in different folders, so their system prompts differed, but their tools were the same, and the first session's refresh had kept that entry alive.
+
+## OpenCode: a keep-alive message
+
+OpenCode's warming is off by default and works differently. With `"warming": true` in `opencode.json`, OpenCode sends the conversation again with one more user message: "This is a keep-alive request. Do not perform any work or use tools. Reply with exactly: OK". A keep-alive goes out every 4 minutes, or at 90% of the cache lifetime if you set one with `settings.cache.ttl`, for 30 minutes after the last real request. OpenCode stops early if a keep-alive writes more than it reads. With a 1-hour lifetime it sends none, because the entry outlives those 30 minutes. Unlike pi, it doesn't check whether a refresh pays for itself.
+
+I set the interval to 20 seconds and gave OpenCode a 75-second `sleep`. It sent three keep-alives, and each read the whole conversation, about 11,100 tokens. The first also wrote 33 tokens, the keep-alive message itself, and each cost a 4-token reply. That shows the keep-alive working, not a saving, because nothing would have expired in 75 seconds.
+
+On OpenAI, warming did nothing in either harness as I ran them. pi's is on by default, but no OpenAI model in pi 1.10's catalog has a cache lifetime. OpenCode's is off unless you turn it on, and I tried it only on Claude.
 
 # What it adds up to
 
-A gateway gives every provider one request format, but the providers still cache in their own ways. The same plain Chat Completions request is cached by OpenAI and not by Anthropic, and the gateway can't change that on its own.
+On both providers, pi and OpenCode have the same shape as Claude Code and Codex: a start that stays fixed, a conversation that is only added to, and each request reading the one before it.
 
-If your app reaches Claude through a gateway, check that its requests carry cache breakpoints: on the system prompt, and on the last message. Add them in the app, or have the gateway add them. On OpenAI they're harmless, so the same requests can go to either. A `prompt_cache_key` alone isn't enough: Claude doesn't use it, and LiteLLM refuses it unless `drop_params` is on.
+What a new session reads comes down to two choices. The first is where the folder goes. Claude Code sends it after your prompt, so every folder shares one system prompt, but each session writes its environment again. pi and OpenCode put it in the system prompt, so another session in the same folder costs almost nothing on Claude, but one in a different folder has to write that part again. The second is the key. On OpenAI, both use one per session, so nothing is shared, whatever the folder.
 
-To check any other gateway, put a recorder behind it and look at what reaches the provider:
+Keeping a prefix the same is one half. The other is keeping its entry alive, with a longer lifetime or a refresh, and that is worth paying for only when the prompt is big and the next request is likely.
 
-- Are the cache breakpoints where the provider expects them?
-- Does thinking and reasoning go back intact?
-- Does the provider report reading from the cache on the second request?
-
-[Part 5](/blog/2026/12/14/prompt-caching-part-5) looks at a third provider, DeepSeek, and its own harness.
+All of this was each harness talking to a provider directly. [Part 5](/blog/2026/12/10/prompt-caching-part-5) puts a gateway, LiteLLM, in between.
