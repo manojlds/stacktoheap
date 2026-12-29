@@ -1,10 +1,10 @@
 ---
-title: "Prompt Caching, Part 4: pi and OpenCode"
-excerpt: "Two open-source harnesses, pi and OpenCode, recorded on both Anthropic and OpenAI: where they put their cache breakpoints, what a new session can still read on each provider, and how they keep the cache warm during a long tool call or a pause."
-date: 2026-12-09
-reading_time: 13 mins
+title: "Prompt Caching, Part 4: Gemini and the Antigravity CLI"
+excerpt: "How Gemini 4 caches requests without being asked, and what Google's own harness, the Antigravity CLI, sends (recorded through a proxy): the 2,050 tokens every request pays for again, a conversation ID in the system prompt, and what idle time, effort, sub-agents and compaction do to the cache."
+date: 2026-12-29
+reading_time: 9 mins
 categories: [ai, developer-tools]
-tags: [prompt-caching, pi, opencode, anthropic, openai, agents]
+tags: [prompt-caching, gemini, antigravity, agents]
 hero_image: /images/prompt-caching-deep-dive-hero.png
 series:
   name: "Prompt Caching Deep Dive"
@@ -13,243 +13,228 @@ comments: true
 draft: false
 ---
 
-[Part 2](/blog/2026/12/09/prompt-caching-part-2) and [Part 3](/blog/2026/12/09/prompt-caching-part-3) each followed a provider's own harness: Claude Code on Anthropic and Codex on OpenAI. This part looks at two open-source coding agents that work with either: [pi](https://github.com/earendil-works/pi) 1.10 and [OpenCode](https://opencode.ai) 2.5.1.
+[Part 2](/blog/2026/12/09/prompt-caching-part-2) recorded what Claude Code sends to Anthropic, and [Part 3](/blog/2026/12/09/prompt-caching-part-3) what Codex sends to OpenAI. This part does the same for the third big lab, Google, and its harness, the [Antigravity CLI](https://antigravity.google/docs), or `agy`. It replaced Gemini CLI for individual users: Google [stopped serving them there](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/) on 18 June 2026.
 
-The two providers ask for different things. On Anthropic, the harness has to mark what to cache with breakpoints. On OpenAI, caching is on by default, and the harness chooses a key that decides which requests share it. I recorded both harnesses on both providers, through the same proxy and with the same two prompts in the same small repo as before. Then I looked at something Claude Code didn't do in my recordings: refreshing the cache before it expires.
+On Gemini 4 there is nothing to mark and no key to set. What a harness can still control is the order of the request, and what it puts near the start.
 
-# On Anthropic
+# A request to Gemini
 
-Both ran Claude Haiku 5.5 through their `anthropic` provider with an API key. They follow Claude Code's design: a fixed start with breakpoints on it, and one breakpoint that moves with the conversation. They differ in what they put in the fixed start:
+Like OpenAI, Google has an older API and a newer one.
 
-| | Claude Code | pi | OpenCode |
-|---|---|---|---|
-| Tools and system prompt | about 20,100 tokens | about 3,000 | about 11,000 |
-| Breakpoints | 4: identity line, main prompt, the model's reply, last block | 3 with an API key: last real tool, system prompt, last block | 4: last tool, first system block, last system block, last block |
-| The folder | in a message | in the system prompt | in the system prompt |
-| The date | in a message | not in the system prompt | in the system prompt |
-| Effort | a system message, and the top-level setting | a system message; the top-level setting stays at `low` | not sent unless you choose one |
-| Entry lifetime | 1 hour | 5 minutes; 1 hour with `PI_CACHE_RETENTION=long` | 5 minutes; 1 hour with `settings.cache.ttl` |
+**`generateContent`** is the older one, and the one `agy` uses. The system prompt and the tools have their own fields, and the conversation is a list called `contents`:
 
-pi's first request, cut down, with its breakpoints highlighted:
-
-```json {5,9,13}
+```json
 {
-  "model": "claude-haiku-5-5",
-  "tools": [
-    { "name": "read", "…": "…" }, { "name": "bash", "…": "…" }, { "name": "edit", "…": "…" },
-    { "name": "write", "…": "…", "cache_control": { "type": "ephemeral" } },
-    { "name": "__pi_deferred_placeholder__", "description": "Reserved placeholder. Never available. Never call this.", "defer_loading": true }
-  ],
-  "system": [
-    { "type": "text", "text": "You are a coding assistant running inside pi, a coding agent harness. … <skills> … <model> … <cwd> …", "cache_control": { "type": "ephemeral" } }
-  ],
-  "messages": [
-    { "role": "user", "content": [
-      { "type": "text", "text": "Read stats.py and tell me in one sentence what median does with an empty list.", "cache_control": { "type": "ephemeral" } }
+  "systemInstruction": { "parts": [ { "text": "You are …" } ] },
+  "tools": [ { "functionDeclarations": [ { "name": "read_file", "description": "…", "parameters": { "…": "…" } } ] } ],
+  "contents": [
+    { "role": "user", "parts": [ { "text": "What does median in stats.py do with an empty list?" } ] },
+    { "role": "model", "parts": [
+      { "functionCall": { "id": "call_1", "name": "read_file", "args": { "Path": "stats.py" } },
+        "thoughtSignature": "EowDCokDAVjVB3u…" }
     ] },
-    { "role": "system", "content": [], "output_config": { "effort": "medium" } }
+    { "role": "user", "parts": [
+      { "functionResponse": { "id": "call_1", "name": "read_file", "response": { "output": "def median(xs): …" } } }
+    ] }
   ],
-  "thinking": { "type": "adaptive", "display": "summarized", "block_binding": { "prefix_mismatch_behavior": "drop_block" } },
-  "output_config": { "effort": "low" },
-  "max_tokens": 128000,
-  "stream": true
+  "generationConfig": { "thinkingConfig": { "thinkingLevel": "MEDIUM" } }
 }
 ```
 
-And OpenCode's:
+As in Part 3, a **user message** is what you type, and the **request** is everything that is sent: system prompt, tools and conversation. I use "prompt" only for the system prompt.
 
-```json {5,8,11,14}
+The `thoughtSignature` is the model's reasoning in encrypted form. As with OpenAI's encrypted reasoning, the harness sends it back unchanged, in its place in the history.
+
+**The [Interactions API](https://aistudio.google.com/docs/interactions)** is the newer one, and what Google recommends for new projects. It can keep the conversation on Google's side, so a request sends only what's new and a `previous_interaction_id`. Google calls `generateContent` legacy, but "fully supported".
+
+## How Gemini caches
+
+Google calls it [implicit caching](https://aistudio.google.com/docs/caching). It is on by default for Gemini 2.5 and newer, and it matches a request against earlier ones from the first token on. For Gemini 4:
+
+| | Gemini 4 |
+|---|---|
+| Minimum | 4,096 tokens |
+| Reading | 0.05× the input price |
+| Writing | free until 12 January 2027, then 1.25× |
+| Lifetime | up to 24 hours in memory, then possibly up to 12 hours on SSD, neither guaranteed |
+| Shared within | a project |
+
+The response reports what was read, as `cachedContentTokenCount`. It doesn't report writes.
+
+Three rules matter for a harness.
+
+**The order isn't the order of the JSON.** The docs say Gemini 4 puts every request in the same order: the model configuration first, starting with the thinking level, then the tools, then the system prompt, then the conversation. So changing the thinking level invalidates everything. Changing a tool invalidates everything from the tools on.
+
+**The last 2,050 tokens are always processed again.** The docs say "every request recomputes a trailing 2,050-token window at the standard input rate". If a turn adds less than that, Gemini goes back into the previous request to make up the difference. Their example is a 10,000-token request followed by one that adds 400 tokens: 7,950 are read, and 2,450 are paid for in full. On Anthropic and OpenAI, the second request would read nearly all of the first.
+
+**Nothing is guaranteed.** The docs call implicit caching "opportunistic", with "no guaranteed retention window or cost savings". Entries are evicted "based on capacity and request routing".
+
+### Paying for writes, from January
+
+Today, a cache miss on Gemini costs the normal input price and nothing more. That [changes on 12 January 2027](https://aistudio.google.com/docs/caching?generate-content=true): on all Gemini 4 models, writing will cost 1.25× the input price, and an entry will get a default lifetime of 5 minutes. Those are the numbers Anthropic charges for its 5-minute entries. A request can opt out of writing with `cacheControl: { "mode": "OFF" }`.
+
+### Explicit caching
+
+Gemini 3 and 2.5 also have explicit caching. You create a `cachedContents` object that holds the start of your requests, pay for storage by the hour, and refer to it by name in later requests. Gemini 4 doesn't support it, so I leave it out here.
+
+# What agy sends
+
+I recorded `agy` 1.6.5 on 29 December 2026, on Gemini 4 Neon with medium thinking. I used the [same proxy](https://github.com/manojlds/prompt-cache-deepdive/blob/main/proxy/record.mjs), the same small project and the same two user messages as in Parts 2 and 3.
+
+One thing is different. I was signed in with a Google account, so requests went to Antigravity's own backend, `daily-cloudcode-pa.googleapis.com`, and not to the public Gemini API. The backend takes a `generateContent` request inside a small wrapper. To check that it isn't a special case, I also sent the two messages once with an API key, straight to the public Gemini API. The caching pattern was the same, as shown below. Everything else here was recorded on Antigravity's backend only.
+
+Here is the first request, cut down:
+
+```json {5,8,14}
 {
-  "model": "claude-haiku-5-5",
-  "tools": [
-    { "name": "edit", … }, … ten more …,
-    { "name": "execute", …, "cache_control": { "type": "ephemeral" } }
-  ],
-  "system": [
-    { "type": "text", "text": "You are an AI agent running in OpenCode, …", "cache_control": { "type": "ephemeral" } },
-    { "type": "text", "text": "# Your Model\n- Name: Claude Haiku 5.5 …" },
-    { "type": "text", "text": "# Code Mode … <available_skills> … Today's date: Sat Dec 12 2026 … <env> Working directory: … </env>" },
-    { "type": "text", "text": "When you create a worktree …", "cache_control": { "type": "ephemeral" } }
-  ],
-  "messages": [
-    { "role": "user", "content": [ { "type": "text", "text": "Read stats.py and tell me …", "cache_control": { "type": "ephemeral" } } ] }
-  ],
-  "thinking": { "type": "adaptive", "block_binding": { "prefix_mismatch_behavior": "drop_block" } },
-  "max_tokens": 128000
+  "model": "gemini-4-neon-medium",
+  "requestType": "agent",
+  "request": {
+    "systemInstruction": { "parts": [ { "text": "<identity> You are Antigravity … <skills> … <user_information> … Active Workspaces: … Conversation ID: 34874707-45d8-…" } ] },
+    "tools": [ { "functionDeclarations": [ "… 15 tools" ] } ],
+    "contents": [
+      { "role": "user", "parts": [ { "text": "<USER_REQUEST> What does median in stats.py do with an empty list? </USER_REQUEST> <ADDITIONAL_METADATA> The current local time is: 2026-12-29T19:06:03Z. …" } ] }
+    ],
+    "generationConfig": {
+      "maxOutputTokens": 262144,
+      "thinkingConfig": { "includeThoughts": true, "thinkingLevel": "MEDIUM" }
+    },
+    "sessionId": "-7415098331140533736"
+  }
 }
 ```
 
-A few things in those requests that the table leaves out:
-
-- **OpenCode's system prompt is in layers.** The breakpoint on the tools and the one on the first system block, its own instructions, cover what is the same everywhere. The breakpoint on the last system block covers the skills, the date and the folder, which are the same in this folder today.
-- **pi's last breakpoint isn't on the last message.** After each user message pi adds a system message that only sets the effort. It has no content to put a breakpoint on, so the breakpoint goes on the user message before it.
-- **`block_binding`**, which both send, asks Anthropic to drop a thinking block that no longer fits the conversation instead of refusing the request.
-- **OpenCode sends a second request to name the session.** It has no tools, thinking off and its own short system prompt, so it shares nothing with the main requests.
+- **There are no cache settings.** `agy` leaves caching to Gemini.
+- **The current time is in the user message,** not in the system prompt. `agy` adds it to each message you send and never updates the earlier ones, so nothing already cached changes.
+- **The folder and the conversation ID go in the system prompt,** in its last few lines. The conversation ID is `agy`'s own name for the session: you resume with `agy --conversation <id>`, and the folder for the session's files is named after it. It is different in every session, and because it is text in the system prompt, it is part of the prefix.
+- **`sessionId` is a second ID for the same session,** but a field of the request, not text in the system prompt. It stays the same when a session is resumed or compacted, and a sub-agent gets its own. It belongs to Antigravity's backend: with an API key, `agy` doesn't send it. It could play the part `prompt_cache_key` plays for Codex, but I found nothing from Google that says what it does.
+- **The tools and the system prompt are about 11,700 tokens** of the request's 11,837.
 
 ## Turn by turn
 
-Both behaved as Claude Code did. The first request wrote everything, 3,088 tokens on pi and 11,129 on OpenCode. Each request after it read the whole previous one and wrote only what was new, 150 to 240 tokens. The model's `thinking` block, with its signature, went back unchanged in the later requests. pi made four requests. At Haiku 5.5's prices (a 5-minute write at 1.25×, a read at 0.1×), they cost the same as about 5,500 uncached tokens, against about 13,400 without caching.
+Each request repeats the one before it exactly and adds to the end. I sent the second user message by resuming the session in a new process. The two messages produced five requests:
+
+| Request | Input | Read | Not read |
+|---|---:|---:|---:|
+| Turn 1 | 11,837 | 0 | 11,837 |
+| Turn 1, after a tool call | 12,143 | 9,642 | 2,501 |
+| Turn 2, resumed in a new process | 12,603 | 10,096 | 2,507 |
+| Turn 2, after two tool calls | 13,497 | 10,556 | 2,941 |
+| Turn 2, after another | 13,729 | 11,450 | 2,279 |
+
+The 2,050-token rule shows up in every row. From the third request on, each one reads the previous request except for its last 2,047 tokens: 12,143 − 2,047 = 10,096, and so on. The second request stops a little earlier, about 2,050 tokens before the end of the system prompt instead of the end of the first user message.
+
+<img src="/images/prompt-caching-agy-turns.png" width="1400" alt="Four Antigravity CLI requests. Request 1 sends the tools, the system prompt and user message 1, and reads 0 of 11,837 tokens. Request 2 adds a tool call and its result and reads 9,642 of 12,143 tokens: the tools and system prompt except for about their last 2,050 tokens, which are processed again. Request 3 adds the answer and user message 2 and reads 10,096 of 12,603 tokens: all of request 2 except about its last 2,050. A new session in the same folder has the same tools and system prompt up to a new conversation ID near the end of the system prompt, and reads 0 of 11,832 tokens." style="display:block;margin:0 auto;border-radius:12px;" />
+
+Codex left 3 tokens of each request uncached. Here it is at least 2,050, although these steps added only 230 to 900 tokens each. An agent that makes many small tool calls pays for that window on every one. In a long session it matters less, because 2,050 tokens is a small part of a 200,000-token request.
+
+With an API key, on the public API, the two messages also took five requests:
+
+| Request | Input | Read | Not read |
+|---|---:|---:|---:|
+| Turn 1 | 11,764 | 0 | 11,764 |
+| Turn 1, after a tool call | 12,185 | 9,567 | 2,618 |
+| Turn 2, resumed in a new process | 12,794 | 10,138 | 2,656 |
+| Turn 2, after a tool call | 13,725 | 11,615 | 2,110 |
+| Turn 2, after another | 13,955 | 11,615 | 2,340 |
+
+`agy` sends the same kind of request there, with the conversation ID in the system prompt and no cache settings. Again, at least 2,050 tokens of every request are not read.
+
+Don't count on that every time, though. I also sent simpler two-turn conversations to the public API from a script, with the same tools and system prompt. The second turn came 1 to 5 seconds after the first and only added to it, so all of them should have hit. Of 20, 8 did, and the other 12 read nothing. Reusing the connection didn't help, and I didn't find what decides it. This is what "opportunistic" means in practice.
+
+A subscription isn't billed per token. At the public API's price for Neon, $3 per million tokens and $0.15 for cached ones, the input of these five requests would cost the same as about 24,000 uncached tokens, against about 64,000 without caching.
 
 ## A new session
 
-This is where it matters which side of the prompt the folder is on:
+Two sessions in the same folder have the same tools, and the same system prompt up to the conversation ID, which is about 160 characters from the end. That is well over 11,000 tokens in common.
 
-<img src="/images/prompt-caching-new-session.png" width="1400" alt="The order of the blocks in the first request of each harness, with the breakpoints, and how much a new session can read. Claude Code: tools, identity line and main prompt, which are the same everywhere, with breakpoints after the identity line and the main prompt; then this session's prompt, then the environment with the folder and date, with the last breakpoint. A new session reads up to the main prompt, whatever the folder, and writes the environment again. pi: tools, the same everywhere; the system prompt with the folder, the same in one folder; then the prompt; a breakpoint after each. A new session in the same folder reads up to the system prompt; in another folder it reads only the tools. OpenCode: tools and its own instructions, the same everywhere; then the skills, date and folder, the same in one folder on one day; then the prompt; a breakpoint after each. A new session in the same folder reads all but the prompt; in another folder it reads the tools and the instructions." style="display:block;margin:0 auto;border-radius:12px;" />
+It almost never helped. I started 27 sessions with these tools, some seconds apart and some at the same moment. After the first, one of the other 26 read 9,634 tokens on its first request, and 25 read nothing.
 
-I started new sessions a minute or two after the first:
+Google's docs list this as a mistake to avoid: a timestamp, a UUID or a session ID in the system prompt breaks the cache for the system prompt and everything after it. The tools come before it, though, and they should still match. The `sessionId` could be what keeps sessions apart, as Codex's key does, but not strictly: the one session that did hit had its own `sessionId` too. I can't tell from outside why the others didn't.
 
-| Harness | New session | First request read | Wrote |
-|---|---|---:|---:|
-| pi | same folder, a new prompt | 2,992 | 86 |
-| pi | same folder, the same prompt | 3,078 | 0 |
-| OpenCode | same folder, a new prompt | 11,033 | 86 |
-| OpenCode | another folder | 5,416 | 5,705 |
+Claude Code puts everything that belongs to a session after the first user message, and its new sessions read the tools and the system prompt. `agy` already does that with the time. The conversation ID and the folder could go to the same place.
 
-In the same folder, a new session read the tools and the whole system prompt and wrote only its own prompt. Claude Code's new session in Part 2 wrote 9,817 tokens, because its environment message comes after the prompt. With the folder in the system prompt, pi and OpenCode write almost nothing.
+## Waiting
 
-The downside is in the last row. In another folder, OpenCode's third system block differed, so the session read up to the breakpoint before it, 5,416 tokens, and wrote the rest again. That is what the breakpoint on the first system block is for. I didn't wait for midnight, but the date is in the same block as the folder, so a session started just after midnight should look like that row, if the entries from before midnight are still alive.
+Google's docs promise no lifetime, so I measured how long an idle session could still read its cache. First I sent one user message, waited, and resumed the session with the second one in a new process:
 
-With 5-minute entries, all of this only works for sessions started soon after one another.
+| Idle, then resumed in a new process | Sessions | First request read |
+|---|---:|---|
+| up to 19 seconds | 10 | about 10,000 tokens, every time |
+| 34 seconds | 2 | 10,008 in one, 0 in the other |
+| 49 seconds to 5 minutes | 6 | 0, every time |
 
-## Changing the thinking level and the lifetime
+Then I kept `agy` running, and had it wait for a `sleep` to finish:
 
-pi calls effort the thinking level, and changing it works as in Claude Code. I ran the second prompt with `--thinking high`: pi added a system message with `"effort": "high"`, sent the earlier thinking block back unchanged, and the request read all 3,277 tokens cached so far. Turning thinking off did not work. With `--thinking off`, pi 1.10 sent `"thinking": { "type": "disabled" }`, and left out the `block_binding` part of `thinking`, the top-level effort and every effort message it had sent before. Anthropic refused the request: "Invalid `signature` in `thinking` block. The block is bound to a different conversation."
+| Idle, in the same process | Sessions | Next request read |
+|---|---:|---|
+| about 45 seconds | 2 | about 10,600 tokens, both times |
+| 106 seconds | 1 | 11,015 tokens |
+| 226 seconds | 1 | 0 |
 
-One more pi session, started seconds after the others with `PI_CACHE_RETENTION=long`, read nothing and wrote all 3,074 tokens again, as 1-hour entries. The 5-minute entries for the same tools and system prompt were still live, but they didn't count. [Anthropic's rule](https://platform.claude.com/docs/en/build-with-claude/prompt-caching#mixing-different-ttls) is that a hit on a 5-minute entry is ignored if a 1-hour breakpoint later in the request misses. The breakpoint on the new prompt missed, so the hits before it were ignored. So the first new prompt after switching to 1-hour entries costs one full write. The other direction works: in Part 2, Claude Code's compaction request had 5-minute breakpoints and still read the session's 1-hour entries.
+Both are far from "up to 24 hours", and a restarted session lost its cache sooner than one that kept running. The docs say eviction depends on "capacity and request routing", so a new process may be more likely to reach a machine that doesn't hold the entry. That is a guess. These are also few sessions, on one evening, on Antigravity's backend, so take them as a sign that the cache can be gone within minutes, not as a lifetime.
 
-# On OpenAI
+In practice, stopping to read an answer can be enough to lose the cache. The other two harnesses know how long they have. On a Claude subscription, Claude Code [asks for a one-hour lifetime](https://code.claude.com/docs/en/prompt-caching) by setting `"ttl": "1h"` on its breakpoints. With an API key, or once a subscription goes over its included usage, it asks for 5 minutes unless you change the setting. Codex's entries last at least 30 minutes, OpenAI's default. On Gemini 4, a harness has no lifetime to ask for.
 
-On OpenAI neither harness places a breakpoint. Both leave it to implicit mode, which puts one at the end of each request, and both use the Responses API. I ran them on `gpt-6-luna` with an API key.
+## Changing effort or model
 
-## What pi sends
+I resumed a session within ten seconds and changed one setting:
 
-Its first request, cut down:
+| Change | Input | Read |
+|---|---:|---:|
+| none | 12,593 | 10,052 |
+| thinking from medium to high | 12,606 | **0** |
+| model from Neon to Helium | 12,428 | **0** |
 
-```json {7,11}
-{
-  "model": "gpt-6-luna",
-  "input": [
-    { "type": "additional_tools", "role": "developer", "tools": [ "read", "bash", "edit", "write" ] },
-    { "role": "developer", "content": "You are a coding assistant running inside pi, a coding agent harness. …" },
-    { "role": "user", "content": "What does median in stats.py do with an empty list?" },
-    { "type": "configuration_update", "reasoning": { "effort": "medium" } }
-  ],
-  "reasoning": { "effort": "medium", "summary": "auto" },
-  "include": [ "reasoning.encrypted_content" ],
-  "prompt_cache_key": "0bf2e289-440d-4aa8-95d3-9d2113bac4d0",
-  "store": false,
-  "stream": true
-}
+A different model has a different cache, as everywhere. The thinking level is particular to Gemini 4: it comes before the tools, so changing it changes the first tokens of the request. The next request on the new level read the cache as usual. So pick the level at the start of a session.
+
+## MCP tools
+
+`agy` keeps the definitions of MCP tools out of the request. With one MCP server configured, it adds three general tools, `call_mcp_tool`, `list_resources` and `read_resource`, and lists the server's tools by name in the system prompt:
+
+```
+# notes
+Lazy:
+add_note
 ```
 
-It is built like Codex's, only much smaller: four tools and a short system prompt, about 1,600 tokens. Two things differ:
+The full definitions are in files that the model reads when it needs one. That keeps the start of the request small, whatever the number of tools. But the names are in the system prompt, so configuring a different set of servers changes the prefix. In Claude Code and Codex, tools that arrive late are announced at the end.
 
-- **The reasoning effort is an item.** pi keeps the top-level `reasoning.effort` fixed at `medium` and puts the level you chose in a `configuration_update` item at the end of each request. Changing the level adds an item instead of changing the request's settings. OpenAI's docs give this item as the way to change effort without rewriting the prefix. It is the same trick as Claude Code's `output_config` system message.
-- **The key and the session headers carry the session id.** pi sends `prompt_cache_key`, a `session-id` header and `x-client-request-id`, all set to the session's id.
+My test server takes five seconds to start, and its tool was already in the first request. So I didn't get to see what `agy` does with a tool that connects in the middle of a session.
 
-The same pattern followed:
+## Sub-agents
 
-| Request | Input | Read | Written | Uncached |
-|---|---:|---:|---:|---:|
-| Turn 1 | 1,591 | 0 | 1,588 | 3 |
-| Turn 1, after a tool call | 1,644 | 1,588 | 53 | 3 |
-| Turn 1, after another tool call | 1,744 | 1,641 | 100 | 3 |
-| Turn 2, a new process | 1,807 | 1,741 | 63 | 3 |
-| Turn 2, after the edit | 1,959 | 1,804 | 152 | 3 |
+A sub-agent in `agy` starts fresh. The research sub-agent I recorded had its own shorter system prompt, 6 tools instead of 15, and none of the parent's conversation. Its first request was 5,632 tokens and read 0. From the second on, it read its own earlier requests in the usual way.
 
-pi has settings for the cache, which Codex doesn't:
+Codex starts a sub-agent with a copy of the parent's conversation, and it reads all of it from the cache. `agy` can't read anything from the parent, but it has less than half as much to send. The parent wasn't affected: its next request, after the sub-agent finished, read 10,203 of 12,694 tokens.
 
-- **`PI_CACHE_RETENTION=long`** sends `prompt_cache_retention: "24h"` on models before GPT-5.6. On newer ones it sends `prompt_cache_options: {"ttl": "30m"}`, which is the default lifetime anyway, not the 12-hour one.
-- **`notices.cacheMisses`** shows a notice when a response pays again for a large part of the cache, such as after a model switch or a long pause.
+## Compaction
 
-## What OpenCode sends
+I ran `/compact` seconds after a turn, then sent one more user message:
 
-Its first request, cut down:
+| Request | Input | Read | Not read |
+|---|---:|---:|---:|
+| Last request before `/compact` | 12,142 | 9,644 | 2,498 |
+| Compaction | 13,528 | 10,095 | 3,433 |
+| First request after it | 12,703 | **0** | 12,703 |
 
-```json {3,5,10}
-{
-  "model": "gpt-6-luna",
-  "tools": [ "glob", "grep", "patch", "question", "read", "shell", "skill", "subagent", "webfetch", "websearch", "execute" ],
-  "input": [
-    { "role": "developer", "content": "You are an AI agent running in OpenCode, … Today's date: Sat Dec 12 2026 … <env> Working directory: … </env> …" },
-    { "role": "user", "content": "What does median in stats.py do with an empty list?" }
-  ],
-  "text": { "verbosity": "low" },
-  "include": [ "reasoning.encrypted_content" ],
-  "prompt_cache_key": "ses_d941606b7ffeS6Ho8YPi81jTYc",
-  "store": false,
-  "stream": true
-}
-```
+**The compaction request reads the conversation.** It has the same tools, system prompt and history, with an instruction to write a summary at the end.
 
-- **The tools are in the `tools` field,** not in an `additional_tools` item as with Codex and pi.
-- **One developer message holds everything:** OpenCode's instructions, the installed skills, the date and the folder. It is about 6,900 tokens with the tools.
-- **No reasoning setting.** The request leaves `reasoning` out, so there is no effort to change.
-- **The key is the session id.** The same id goes in the `x-session-id` and `x-session-affinity` headers.
-- **A second request names the session.** It is under the 1,024-token minimum, so it is never cached.
-
-The same pattern followed:
-
-| Request | Input | Read | Written | Uncached |
-|---|---:|---:|---:|---:|
-| Turn 1 | 6,873 | 0 | 6,870 | 3 |
-| Turn 1, after a tool call | 6,954 | 6,870 | 81 | 3 |
-| Turn 1, after another tool call | 7,071 | 6,951 | 117 | 3 |
-| Turn 2, a new process | 7,134 | 7,068 | 63 | 3 |
-| Turn 2, after two tool calls | 7,308 | 7,131 | 174 | 3 |
-| Turn 2, after the edit | 7,551 | 7,305 | 243 | 3 |
-
-Two more requests in turn 2 went the same way. In my runs OpenCode only added to the conversation. Its source says a new date or folder is added as a `<system-update>` message, so the start still doesn't change.
-
-## A new session
-
-On OpenAI a request reads only entries written under its own `prompt_cache_key`, and both harnesses use the session's id as the key. So a new session reads nothing, even in the same folder with the same prompt. pi wrote its 1,588 tokens again, and OpenCode its 6,870.
-
-On Claude, the same OpenCode read 11,033 tokens in a new session and wrote 86. The harness builds its prompt the same way on both. What differs is the key.
-
-# Keeping the cache warm
-
-An entry that nobody reads for 5 minutes is gone, and a long tool call or a pause can easily last that long. Both pi and OpenCode can refresh an entry before it expires. Claude Code sent no refresh requests in my recordings. It uses 1-hour entries instead.
-
-## pi: replay the last request
-
-After each request, pi sets a timer for 90% of the entry's lifetime, 4.5 minutes for a 5-minute entry. When the timer fires, it sends the last request again with `max_tokens` set to 1. That is a cache read, and a read restarts the entry's clock.
-
-A refresh is billed as a read of the whole prompt, so pi only sends one when it expects to save at least $0.05. It works that out from the model's prices and the size of the prompt.
-
-Take a 60,000-token prompt on Sonnet 5.5, where a million input tokens cost $2, a 5-minute write $2.50 and a read $0.10. If the entry expires, the next request writes it again for $0.15. If it is still there, the next request reads it for $0.006. So a refresh, which is one more $0.006 read, saves about $0.14, but only if a next request comes. If none does, the refresh was paid for nothing.
-
-- **While the agent is running**, for example during a long tool call, pi assumes the next request will come, so it counts the whole saving. That reaches $0.05 at about 22,000 tokens on Sonnet 5.5, and about 11,000 on Opus 5.5.
-- **While it waits for you**, pi assumes a 15% chance that you come back before the entry expires, so it counts 15% of the difference between a write and a read, less the full cost of the refresh. For the 60,000 tokens the difference is $0.15 − $0.006, or $0.144. That gives 0.15 × $0.144 − $0.006, about $0.016, so pi doesn't refresh. It takes about 192,000 tokens on Sonnet 5.5, and about 96,000 on Opus 5.5.
-
-pi stops 30 minutes after your last real request started if it is waiting, or after an hour if it is still running. It only refreshes for models that have a cache lifetime in pi's catalog, which the Claude models on its `anthropic` provider do. The setting is `cacheWarming`. The default, `idle`, refreshes both while the agent runs and while it waits for you. `streaming` refreshes only while it runs, and `off` turns it off.
-
-To see it work, I gave pi a tool call longer than 5 minutes. On Sonnet 5.5, I asked it to read three text files, run `sleep 330` and then answer. I did that twice, once with the default setting and once with `cacheWarming` off:
-
-| Request | Warming on: read | wrote | Warming off: read | wrote |
-|---|---:|---:|---:|---:|
-| After reading the files | 3,141 | 58,141 | 3,141 | 58,318 |
-| The refresh, 4.5 minutes later, `max_tokens: 1` | 61,282 | 0 | – | – |
-| After the sleep, 5.5 minutes later | 61,282 | 82 | 1,310 | 60,231 |
-
-With warming on, the refresh read all 61,282 tokens, and the request after the sleep read them again. With it off, that request found its entry expired and wrote 60,231 tokens again. At Sonnet 5.5's prices, the refresh cost $0.006 and saved a $0.15 write.
-
-The 1,310 tokens the second session did read are the tool definitions. The two sessions ran in different folders, so their system prompts differed, but their tools were the same, and the first session's refresh had kept that entry alive.
-
-## OpenCode: a keep-alive message
-
-OpenCode's warming is off by default and works differently. With `"warming": true` in `opencode.json`, OpenCode sends the conversation again with one more user message: "This is a keep-alive request. Do not perform any work or use tools. Reply with exactly: OK". A keep-alive goes out every 4 minutes, or at 90% of the cache lifetime if you set one with `settings.cache.ttl`, for 30 minutes after the last real request. OpenCode stops early if a keep-alive writes more than it reads. With a 1-hour lifetime it sends none, because the entry outlives those 30 minutes. Unlike pi, it doesn't check whether a refresh pays for itself.
-
-I set the interval to 20 seconds and gave OpenCode a 75-second `sleep`. It sent three keep-alives, and each read the whole conversation, about 11,100 tokens. The first also wrote 33 tokens, the keep-alive message itself, and each cost a 4-token reply. That shows the keep-alive working, not a saving, because nothing would have expired in 75 seconds.
-
-On OpenAI, warming did nothing in either harness as I ran them. pi's is on by default, but no OpenAI model in pi 1.10's catalog has a cache lifetime. OpenCode's is off unless you turn it on, and I tried it only on Claude.
+**The next request reads nothing.** The history is replaced by a user message with the summary, a `<CONTEXT_SUMMARY>`. The tools and the system prompt are exactly the same as before, down to the conversation ID, so by the prefix rule they should still match. They didn't, in any of the three sessions I compacted. In Claude Code, the same request reads the tools and system prompt, because a breakpoint marks where they end. On Gemini 4, a harness has no way to mark that place.
 
 # What it adds up to
 
-On both providers, pi and OpenCode have the same shape as Claude Code and Codex: a start that stays fixed, a conversation that is only added to, and each request reading the one before it.
+The three labs' harnesses look alike in one way: each request repeats the last one exactly and adds to the end. They differ in who decides what is cached, and in what survives outside a single conversation:
 
-What a new session reads comes down to two choices. The first is where the folder goes. Claude Code sends it after your prompt, so every folder shares one system prompt, but each session writes its environment again. pi and OpenCode put it in the system prompt, so another session in the same folder costs almost nothing on Claude, but one in a different folder has to write that part again. The second is the key. On OpenAI, both use one per session, so nothing is shared, whatever the folder.
+| | Claude Code | Codex | Antigravity CLI |
+|---|---|---|---|
+| Who places the breakpoint | the harness | OpenAI, by default | nobody; Gemini matches what it can |
+| Not read on each follow-up | only what's new | what's new, and 3 tokens | what's new, topped up to at least 2,050 tokens |
+| Writing | 2× for the 1-hour entries it asks for on a subscription, 1.25× for 5-minute ones | 1.25× | free, 1.25× from 12 January 2027 |
+| Reading | 0.05× on Opus 5.5 | 0.1× on `gpt-6-luna` | 0.05× |
+| A new session reads | tools and system prompt | nothing | almost always nothing |
+| After compaction | tools and system prompt | nothing | nothing |
 
-Keeping a prefix the same is one half. The other is keeping its entry alive, with a longer lifetime or a refresh, and that is worth paying for only when the prompt is big and the next request is likely.
+Gemini asks the least of a harness: no breakpoints, no key, and for now no charge for writing. In return, you can't mark a prefix to keep, and you can't count on one being there. While writes are free, a miss costs only the normal input price. From 12 January it will cost 1.25×, and an ID in the system prompt will matter more.
 
-All of this was each harness talking to a provider directly. [Part 5](/blog/2026/12/10/prompt-caching-part-5) puts a gateway, LiteLLM, in between.
+[Part 5](/blog/2026/12/09/prompt-caching-part-5) runs two harnesses that aren't tied to one provider, pi and OpenCode, on both Anthropic and OpenAI.

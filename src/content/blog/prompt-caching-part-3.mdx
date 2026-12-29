@@ -319,4 +319,4 @@ Over a WebSocket, Codex sends less, but OpenAI still reads and bills the whole c
 
 Two things differ from Claude Code. Codex sets `prompt_cache_key` to the session's id, so every new session writes its tools and developer messages again. And after compaction, it changes the order at the start of the request, so it writes them again there too. Claude Code reads its tools and system prompt from the cache in both cases.
 
-[Part 4](/blog/2026/12/09/prompt-caching-part-4) runs two harnesses that aren't tied to one provider, pi and OpenCode, on both Anthropic and OpenAI.
+[Part 4](/blog/2026/12/29/prompt-caching-part-4) does the same for the third big lab, Google: how Gemini caches, and what its harness, the Antigravity CLI, sends.

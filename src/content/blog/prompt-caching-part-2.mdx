@@ -169,7 +169,7 @@ A later request reads the longest entry that still matches, so the two earlier b
 
 The 20-token identity line has a breakpoint for this last fallback. The tools have no breakpoint of their own, so putting one on `system[1]` ends an entry just after them. When the main prompt differs, a later request can still read those 18,400 tokens of tools instead of writing them again.
 
-Every breakpoint in the conversation uses `"ttl": "1h"`. A person can easily take more than 5 minutes between turns. Each read restarts the clock, so a session that sends a request at least once an hour keeps its cache.
+Every breakpoint in the conversation uses `"ttl": "1h"`. That is because I was signed in with a Claude subscription: [Claude Code asks for an hour](https://code.claude.com/docs/en/prompt-caching) only there, and only within the plan's included usage. With an API key it asks for 5 minutes, unless you change the setting. The hour helps because a person can easily take more than 5 minutes between turns. Each read restarts the clock, so a session that sends a request at least once an hour keeps its cache.
 
 I checked the last case with two flags: `--system-prompt`, which replaces the main prompt, and `--append-system-prompt`, which adds to it. A session with either one read 18,398 tokens, the tools and the identity line, and wrote only the rest.
 
@@ -247,7 +247,7 @@ Anthropic doesn't know that a session is new. What matters is how much of the ne
 
 The billing header did change in session 3: its last three characters differ when the first prompt does. It sits before both fixed breakpoints, and session 3 still read the entries after it, so the header doesn't seem to count.
 
-So sessions share the tools and the system prompt, and everything from the first prompt on belongs to one session. That is why Claude Code puts the environment, skills and date after the first prompt instead of in the system prompt. Keeping them out leaves the system prompt the same for every session, in any folder, on any day. The price is that each session writes them again, about 11,400 tokens in the interactive session above. pi and OpenCode, in [Part 4](/blog/2026/12/09/prompt-caching-part-4), make the other choice.
+So sessions share the tools and the system prompt, and everything from the first prompt on belongs to one session. That is why Claude Code puts the environment, skills and date after the first prompt instead of in the system prompt. Keeping them out leaves the system prompt the same for every session, in any folder, on any day. The price is that each session writes them again, about 11,400 tokens in the interactive session above. pi and OpenCode, in [Part 5](/blog/2026/12/09/prompt-caching-part-5), make the other choice.
 
 ## Compaction
 
@@ -298,6 +298,6 @@ When a request misses and you don't know why, [cache diagnostics](https://platfo
 
 Claude Code starts with the parts that never change, marks where they end, and sends everything else as messages after them. A moving breakpoint at the end makes each request a read of the last one plus a small write. The fixed breakpoints keep the tools and system prompt cached across sessions and through compaction. Anthropic described the same rules in [Prompt caching is everything](https://claude.dev/blog/lessons-from-building-claude-code-prompt-caching-is-everything/): static content first, updates as messages, never change tools or models mid-session, and compaction that reuses the same prefix.
 
-The price is that every session writes its environment again, because it comes after the prompt. [Part 4](/blog/2026/12/09/prompt-caching-part-4) looks at two harnesses that chose differently.
+The price is that every session writes its environment again, because it comes after the prompt. [Part 5](/blog/2026/12/09/prompt-caching-part-5) looks at two harnesses that chose differently.
 
 [Part 3](/blog/2026/12/09/prompt-caching-part-3) does the same for OpenAI and its harness, Codex, which places no breakpoints at all.
