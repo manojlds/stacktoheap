@@ -20,7 +20,7 @@ In [Part 2](/blog/2026/12/09/prompt-caching-part-2), I recorded what Claude Code
 - **Claude Code places its own breakpoints, and keeps some in place while moving another.** The ones on the system prompt stay where they are, so every session can read what's before them. It puts another on the last block of each request, so the next request reads everything up to there and writes only what's new.
 - **Everything that changes goes after what doesn't.** Updates, late tools and settings arrive as messages, so the start of the request never changes.
 
-This part does the same for OpenAI and its own harness, Codex. First, what a request to OpenAI looks like and how OpenAI caches it, which changed with GPT-5.6. Then what Codex sends, and how the cache follows it turn by turn. Two open-source harnesses, pi and OpenCode, run on both providers and get [Part 4](/blog/2026/12/09/prompt-caching-part-4) to themselves.
+This part does the same for OpenAI and its own harness, Codex. First, what a request to OpenAI looks like and how OpenAI caches it, which changed with GPT-5.6. Then what Codex sends, and how the cache follows it turn by turn.
 
 # A request to OpenAI
 
