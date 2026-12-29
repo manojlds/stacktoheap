@@ -1,7 +1,7 @@
 ---
 title: "Prompt Caching, Part 5: pi and OpenCode"
 excerpt: "Two open-source harnesses, pi and OpenCode, recorded on both Anthropic and OpenAI: where they put their cache breakpoints, what a new session can still read on each provider, and how they keep the cache warm during a long tool call or a pause."
-date: 2026-12-09
+date: 2026-12-09T12:00:00Z
 reading_time: 13 mins
 categories: [ai, developer-tools]
 tags: [prompt-caching, pi, opencode, anthropic, openai, agents]
@@ -13,7 +13,7 @@ comments: true
 draft: false
 ---
 
-[Part 2](/blog/2026/12/09/prompt-caching-part-2), [Part 3](/blog/2026/12/09/prompt-caching-part-3) and [Part 4](/blog/2026/12/29/prompt-caching-part-4) each followed a provider's own harness: Claude Code on Anthropic, Codex on OpenAI and the Antigravity CLI on Gemini. This part looks at two open-source coding agents that aren't tied to one provider, and runs them on Anthropic and OpenAI: [pi](https://github.com/earendil-works/pi) 1.10 and [OpenCode](https://opencode.ai) 2.5.1.
+[Part 2](/blog/2026/12/09/prompt-caching-part-2), [Part 3](/blog/2026/12/09/prompt-caching-part-3) and [Part 4](/blog/2026/12/09/prompt-caching-part-4) each followed a provider's own harness: Claude Code on Anthropic, Codex on OpenAI and the Antigravity CLI on Gemini. This part looks at two open-source coding agents that aren't tied to one provider, and runs them on Anthropic and OpenAI: [pi](https://github.com/earendil-works/pi) 1.10 and [OpenCode](https://opencode.ai) 2.5.1.
 
 Those two providers ask for different things. On Anthropic, the harness has to mark what to cache with breakpoints. On OpenAI, caching is on by default, and the harness chooses a key that decides which requests share it. I recorded both harnesses on both providers, through the same proxy and with the same two prompts in the same small repo as before. Then I looked at something Claude Code didn't do in my recordings: refreshing the cache before it expires.
 
