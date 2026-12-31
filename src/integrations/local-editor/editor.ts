@@ -49,24 +49,68 @@ function useDiskVersion(text: string, hash: string) {
   refresh();
 }
 
+// --- View: the open tab and both scroll positions, kept across reloads --------
+//
+// This page can reload at any time: the dev server's client reloads it after
+// losing its connection (a restart, a phone waking up), and phones discard
+// background tabs. sessionStorage survives both and is separate for each tab.
+
+const viewKey = `local-editor-view:${file}`;
+const view = { view: 'edit', sourceTop: 0, previewTop: 0 };
+try {
+  Object.assign(view, JSON.parse(sessionStorage.getItem(viewKey) ?? '{}'));
+} catch {
+  // Unreadable: start with the defaults.
+}
+
+// False until the saved position is back, so a half-loaded pane's 0 is not recorded.
+let sourceReady = false;
+let previewReady = false;
+
+/** Note where both panes are. A hidden pane has no position, so it keeps its last one. */
+function rememberView() {
+  if (sourceReady && source.clientHeight) view.sourceTop = source.scrollTop;
+  if (previewReady && preview.clientHeight) view.previewTop = preview.contentWindow?.scrollY ?? 0;
+  sessionStorage.setItem(viewKey, JSON.stringify(view));
+}
+
+function restoreScroll() {
+  if (sourceReady) source.scrollTop = view.sourceTop;
+  if (previewReady) preview.contentWindow?.scrollTo(0, view.previewTop);
+}
+
+function showView(name: string) {
+  view.view = body.dataset.view = name;
+  for (const tab of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
+    tab.setAttribute('aria-pressed', String(tab.dataset.tab === name));
+  }
+}
+
+window.addEventListener('pagehide', rememberView);
+document.addEventListener('visibilitychange', () => document.hidden && rememberView());
+
 // --- Preview: reload after a save, keeping the scroll position --------------
 
-let pendingScroll: number | undefined;
 let reloadTimer: number | undefined;
 
-preview.addEventListener('load', () => {
+function previewLoaded() {
   window.clearTimeout(reloadTimer);
-  if (pendingScroll === undefined) return;
-  const y = pendingScroll;
-  pendingScroll = undefined;
   // Let images and diagrams lay out before scrolling back.
-  setTimeout(() => preview.contentWindow?.scrollTo(0, y), 150);
-});
+  setTimeout(() => {
+    previewReady = true;
+    preview.contentWindow?.scrollTo(0, view.previewTop);
+  }, 150);
+}
+
+preview.addEventListener('load', previewLoaded);
+// It may have finished loading before this script ran.
+if (preview.contentWindow?.location.href !== 'about:blank' && preview.contentDocument?.readyState === 'complete') previewLoaded();
 
 function reloadPreview() {
   const frame = preview.contentWindow;
   if (!frame) return;
-  pendingScroll = frame.scrollY;
+  rememberView();
+  previewReady = false;
   // The dev server usually reloads the page itself when the file changes.
   // If it has not after a moment, reload it here.
   window.clearTimeout(reloadTimer);
@@ -81,6 +125,8 @@ async function load() {
   if (!response.ok) return refresh(data.error ?? 'Could not load');
   useDiskVersion(data.text, data.hash);
   source.disabled = false;
+  sourceReady = true;
+  source.scrollTop = view.sourceTop;
 
   const backup = localStorage.getItem(backupKey);
   if (backup !== null && backup !== data.text) {
@@ -146,10 +192,10 @@ window.addEventListener('beforeunload', (event) => {
 
 for (const tab of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
   tab.addEventListener('click', () => {
-    body.dataset.view = tab.dataset.tab;
-    for (const other of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
-      other.setAttribute('aria-pressed', String(other === tab));
-    }
+    rememberView();
+    showView(tab.dataset.tab!);
+    restoreScroll();
+    rememberView();
   });
 }
 
@@ -158,9 +204,10 @@ for (const tab of document.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
 // Vite lets listeners see the reload payload before it acts, and it reloads
 // only the page an .html path names, so point it at a page that does not exist.
 // The preview frame has its own client and still reloads. If Vite changes this,
-// the editor just reloads too: nothing is lost, the text was saved.
+// the editor just reloads too, and comes back on the same tab and scroll.
 import.meta.hot?.on('vite:beforeFullReload', (payload: { path?: string }) => {
   payload.path = '/__local-editor-keeps-its-state.html';
 });
 
+showView(view.view);
 void load();
