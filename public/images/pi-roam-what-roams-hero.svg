@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">Pi Roam: What Roams in Roam?</title>
+  <desc id="desc">In the middle is the Roam server with two projects, webshop and infra, and a robot moving from one to the other. On the left a dashed arrow goes from a laptop to a phone. On the right a dashed arrow goes from a terminal on dev-box to one on build-box.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#121c2f"/><stop offset=".6" stop-color="#121c2e"/><stop offset="1" stop-color="#11303a"/></linearGradient>
+    <marker id="h" viewBox="0 0 10 10" refX="6" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="#f2b866"/></marker>
+    <g id="robot">
+      <line x1="80" y1="0" x2="80" y2="34" stroke="#8fa2bd" stroke-width="5"/>
+      <circle cx="80" cy="-2" r="10" fill="currentColor"/>
+      <rect x="10" y="34" width="140" height="96" rx="20" fill="#a9b6cc" stroke="#d9e2ef" stroke-width="4"/>
+      <rect x="28" y="52" width="104" height="60" rx="12" fill="#18233a"/>
+      <circle cx="60" cy="78" r="8" fill="currentColor"/><circle cx="100" cy="78" r="8" fill="currentColor"/>
+      <path d="M66 96q14 10 28 0" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
+      <rect x="0" y="146" width="160" height="132" rx="20" fill="#9eaac2" stroke="#d9e2ef" stroke-width="4"/>
+      <rect x="22" y="166" width="116" height="62" rx="10" fill="#18233a"/>
+      <circle cx="80" cy="252" r="6" fill="currentColor"/>
+      <rect x="26" y="278" width="34" height="46" rx="10" fill="#6f7d96"/>
+      <rect x="100" y="278" width="34" height="46" rx="10" fill="#6f7d96"/>
+    </g>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <g font-family="DejaVu Sans, sans-serif">
+    <text x="62" y="54" fill="#9fb0c6" font-size="13" font-weight="700" letter-spacing="3.2">ALL ROADS LEAD TO ROAM</text>
+    <text x="60" y="108" fill="#f6efe2" font-size="50" font-weight="800">What Roams in <tspan fill="#f2b866">Roam</tspan>?</text>
+    <text x="62" y="150" fill="#c0cddd" font-size="21">Moving everything I could, in the middle of the work.</text>
+  </g>
+  <g>
+    <rect x="80" y="234" width="170" height="108" rx="10" fill="#18233a" stroke="#7fc8f2" stroke-width="3"/><path d="M58 352H272L258 368H72z" fill="#a9b6cc"/>
+    <path d="M100 262H190M100 282H220M100 302H170" stroke="#7fc8f2" stroke-width="5" stroke-linecap="round" opacity=".7"/>
+    <rect x="125" y="450" width="80" height="132" rx="14" fill="#18233a" stroke="#7fc8f2" stroke-width="3"/><path d="M141 480H175M141 498H189M141 516H165" stroke="#7fc8f2" stroke-width="5" stroke-linecap="round" opacity=".7"/>
+    <path d="M165 382V436" fill="none" stroke="#f2b866" stroke-width="3.5" stroke-dasharray="3 10" stroke-linecap="round" marker-end="url(#h)"/>
+  </g>
+  <rect x="330" y="214" width="500" height="368" rx="22" fill="#16233a" stroke="#c9bdf2" stroke-width="2.5"/><rect x="515.0" y="200" width="130" height="28" rx="14" fill="#12303a" stroke="#c9bdf2" stroke-width="1.5"/><text x="580" y="219" fill="#e6edf6" font-family="DejaVu Sans Mono, monospace" font-weight="700" font-size="13" text-anchor="middle">Roam server</text>
+  <rect x="356" y="262" width="200" height="290" rx="16" fill="#121c2f" stroke="#5d6f8c" stroke-width="2"/><rect x="604" y="262" width="200" height="290" rx="16" fill="#121c2f" stroke="#5d6f8c" stroke-width="2"/>
+  <text x="456" y="292" fill="#c0cddd" font-family="DejaVu Sans Mono, monospace" font-weight="700" font-size="16" text-anchor="middle">webshop</text><text x="704" y="292" fill="#c0cddd" font-family="DejaVu Sans Mono, monospace" font-weight="700" font-size="16" text-anchor="middle">infra</text>
+  <g transform="translate(404 340) scale(0.62)" color="#7fc8f2" opacity="0.32"><use href="#robot"/><text x="80" y="209" fill="#7fc8f2" font-family="DejaVu Sans Mono, monospace" font-weight="700" font-size="30" text-anchor="middle">agent</text></g><g transform="translate(654 340) scale(0.62)" color="#f2b866" opacity="1"><use href="#robot"/><text x="80" y="209" fill="#f2b866" font-family="DejaVu Sans Mono, monospace" font-weight="700" font-size="30" text-anchor="middle">agent</text></g>
+  <path d="M514 440H634" fill="none" stroke="#f2b866" stroke-width="3.5" stroke-dasharray="3 10" stroke-linecap="round" marker-end="url(#h)"/>
+  <rect x="910" y="250" width="230" height="120" rx="14" fill="#16233a" stroke="#7fc8f2" stroke-width="2.5"/><circle cx="930" cy="276" r="4" fill="#7fc8f2"/><circle cx="944" cy="276" r="4" fill="#7fc8f2"/><text x="930" y="316" fill="#c0cddd" font-family="DejaVu Sans Mono, monospace" font-weight="700" font-size="15">$ hostname</text><text x="930" y="342" fill="#7fc8f2" font-family="DejaVu Sans Mono, monospace" font-weight="700" font-size="15">dev-box</text><rect x="1000.0" y="236" width="120" height="28" rx="14" fill="#12303a" stroke="#7fc8f2" stroke-width="1.5"/><text x="1060" y="255" fill="#e6edf6" font-family="DejaVu Sans Mono, monospace" font-weight="700" font-size="13" text-anchor="middle">dev-box</text><rect x="910" y="462" width="230" height="120" rx="14" fill="#16233a" stroke="#7fe0c0" stroke-width="2.5"/><circle cx="930" cy="488" r="4" fill="#7fe0c0"/><circle cx="944" cy="488" r="4" fill="#7fe0c0"/><text x="930" y="528" fill="#c0cddd" font-family="DejaVu Sans Mono, monospace" font-weight="700" font-size="15">$ hostname</text><text x="930" y="554" fill="#7fe0c0" font-family="DejaVu Sans Mono, monospace" font-weight="700" font-size="15">build-box</text><rect x="1000.0" y="448" width="120" height="28" rx="14" fill="#12303a" stroke="#7fe0c0" stroke-width="1.5"/><text x="1060" y="467" fill="#e6edf6" font-family="DejaVu Sans Mono, monospace" font-weight="700" font-size="13" text-anchor="middle">build-box</text>
+  <path d="M1025 384V434" fill="none" stroke="#f2b866" stroke-width="3.5" stroke-dasharray="3 10" stroke-linecap="round" marker-end="url(#h)"/>
+</svg>

@@ -1,0 +1,187 @@
+---
+title: "Pi Roam: What Roams in Roam?"
+excerpt: "It's interesting that it's called Pi Roam. Is it you who roams across your devices, or the agents that roam across machines? I tried moving everything in Roam that can move to find out."
+date: 2026-12-30
+reading_time: 10 mins
+categories: [ai, software-architecture, developer-tools]
+tags: [pi, pi-roam, subagents, agents]
+hero_image: /images/pi-roam-what-roams-hero.png
+comments: true
+series:
+  name: "All roads lead to Roam"
+  part: 2
+---
+
+In the [previous post](/blog/2026/12/24/pi-roam-plugins) I tried to explain what Pi Roam is. 
+
+What I didn't get to is why it is called Roam. Pi, the coding agent, runs in your terminal and works in one folder, so the name does suggest that something isn't tied to one place anymore. But what is it that roams?
+
+I couldn't find an answer in Roam's docs. The [launch post](https://earendil.com/posts/pi-roam/) is titled "Pi Goes Roaming" and even has a section on why Roam exists, but it doesn't say anything about the name. The closest I got is the [announcement](https://earendil.com/posts/announcing-roam-and-seed/) from Earendil, the company behind Pi, which uses "Roaming" to mean reaching your own Roam server from anywhere.
+
+That would make it you who roams. But while using Roam I had seen that agents can work on other machines as well, and that you can move sessions around. So I decided to go through everything in Roam that can move, and actually move it while it was in the middle of something, to see what comes along and what stays behind.
+
+# What is there to move?
+
+For something to roam, there has to be a thing that moves and places it can move between. Some of the terms from the previous post are the things, and the others are the places.
+
+The things that could move are:
+
+- **You**, looking at Roam from a browser.
+- **An agent**, which does the work by running commands and editing files. It can also have subagents.
+- **A session**, which is where you chat with an agent. Each session has its own worker process on the server.
+
+And these are the places they could move between:
+
+- **Devices**, like your laptop and your phone, for you.
+- **Locations**, for an agent. A location is a folder on some machine, which can be the computer that the server is on (Roam calls it "This device") or another one that you have added over SSH.
+- **Projects**, for a session. Above all the projects is **Global**, for what should apply everywhere.
+
+All of this is in your **Pi**, which is what Roam calls the server that you run.
+
+It turns out that all three can move. In this diagram, `dev-box` is my computer, which runs the Roam server, `build-box` is a machine I added over SSH, and `webshop` and `infra` are two projects:
+
+<img src="/images/pi-roam-what-roams-map.png" width="1400" alt="What roams in Pi Roam. At the top is the Roam server on a computer called dev-box, which doesn't move, with two projects, webshop and infra. 1. On the left, you move from the browser on your laptop to the one on your phone. 2. Below the server are two machines, dev-box and build-box, and an agent's commands move from one to the other. 3. A session, with main and its subagents, moves from webshop to infra." style="display:block;margin:0 auto;border-radius:12px;" />
+
+# You
+
+I started with the meaning that Earendil itself uses. The agents run on the server, and the browser is only a way of looking at them. I sent a message, disconnected while the agent was running a command, and connected again after it was done. The agent had finished without me, and its answer was waiting.
+
+It doesn't have to be the same browser when you come back. Roam's settings page has a **Sign in another device** option, which gives you a one-time link and a QR code. Open the link on your phone, for example, and you are signed in to the same Pi there. Your phone has to be able to reach the server for that, so you need to give your Pi a host name first, or use Radius, a service from Earendil, to reach it from anywhere. That is the part they call Radius Roaming, though I haven't tried it.
+
+It might not have to be a browser either. Today Roam's own desktop apps are "[just thin wrappers around the same pages](https://earendil.com/posts/pi-roam/)", and the launch post says that Roam doesn't have a good terminal interface yet, but that they want to provide one later. Mario Zechner, who created Pi, [said the same](https://x.com/badlogicgames/status/2136531165506851145) a few days after the launch: "we plan on adding proper tui support in the future". Others have already started, with [Oppi](https://github.com/duh17/oppi), a native iPhone and iPad app, and [roam-tui](https://github.com/IgorWarzocha/roam-tui), an experimental terminal client. I haven't tried either, but they are possible because the agents and the conversations live on the server, and a client only has to connect to it. So you could start something in a browser and carry on from a terminal, in the same session.
+
+Being able to come back from another device is useful, but it isn't special to Roam. With [Remote Control](https://code.claude.com/docs/en/remote-control), Claude Code lets you continue a session on your computer from your phone or another browser as well. So I don't think this alone explains the name.
+
+# The agent
+
+In Roam, the conversation with the model stays on the server, while the commands the agent runs and the files it reads and edits can be on any machine you have added. Moving an agent only changes which machine and folder it works in, and the conversation carries on.
+
+Say you are working with an agent on `dev-box`, and the next step is a build that needs a bigger machine, like `build-box`. Instead of starting a new agent on `build-box` and explaining everything again, you can move the one you have.
+
+There are two ways to move an agent. You can pick another machine and folder in the session, or the agent can move itself from [code mode](/blog/2026/10/26/durable-code-mode-in-pi), where the model writes a small script that calls tools:
+
+```ts
+await tools.pi__sessions__session__configure({
+  location: { machine: buildBox, folder: "/srv/app" },
+});
+```
+
+I tried this with GPT-5.6 Luna on `dev-box`. I told it that I needed to know what a file on `build-box` says, and to move itself there. I didn't tell it how. It looked up the tools it has, ran a script like this one, and its next command ran on `build-box` in `/srv/app`.
+
+Next, I wanted to see what happens if you move an agent while it is in the middle of something. I had the agent start a long command on `build-box`, and moved it back to `dev-box` before that command finished:
+
+<img src="/images/pi-roam-what-roams-move.png" width="1400" alt="Moving an agent between machines. The agent is in the session's worker on the Roam server at the top the whole time, with the machines dev-box and build-box below it. 1. The agent moves itself from dev-box to build-box, and its commands run there. 2. While a command is still running on build-box, I move the agent back to dev-box. 3. That command finishes on build-box, where it started. 4. The next command runs on dev-box." style="display:block;margin:0 auto;border-radius:12px;" />
+
+The running command wasn't interrupted. It finished on `build-box`, the agent got its output as usual, and the next command ran on `dev-box`. A move only applies to what runs next, so you don't have to wait for a command to finish before moving the agent.
+
+## How Roam moves an agent
+
+Agent tools like `bash`, `read` and `edit` don't touch the disk or start commands directly. They go through [`ExecutionEnv`](https://github.com/earendil-works/pi/blob/6549fef836a13f6e9e8a073761c809616e5dd19a/packages/durable/src/env/index.ts), an interface for working with files and running commands. There is more than one implementation of it, and a tool doesn't know which one it got:
+
+- **On the server's own machine** (`dev-box`), the implementation uses Node's normal file and process functions.
+- **On an SSH host** (`build-box`), the implementation sends each operation over SSH to [`pi-env`](https://github.com/earendil-works/pi/blob/6549fef836a13f6e9e8a073761c809616e5dd19a/packages/env/README.md), a small Rust program that Roam copies to the host the first time it connects. `pi-env` reads requests like "write this file" or "run this command" from stdin, does them there, and sends the results back on stdout.
+
+So the agent never runs on `build-box`, only `pi-env` and the commands it is asked to run. The conversation and the model's API keys stay on the Roam server.
+
+The location is a machine and a folder saved with the conversation's settings in Roam's database, and moving an agent updates that value. Pi Durable, the library that runs the agent, reads it through [this callback](https://github.com/earendil-works/pi/blob/6549fef836a13f6e9e8a073761c809616e5dd19a/apps/roam/plugins/harness/runtime.ts) from Roam:
+
+```ts
+// Where the conversation works now: a move applies from its next request or tool call.
+env: async ({ conversationId }, ctx) => {
+  const at = await settings.location(conversationId, ctx);
+  return at === undefined ? undefined : parts.env(at, ctx);
+},
+```
+
+Pi Durable runs this lookup before every tool call, and the tool keeps the `ExecutionEnv` it received until it is done. That is why my running command finished on `build-box` while the next one ran on `dev-box`.
+
+Pi Durable also checks the location before every request to the model, so the model knows where its tools are running. The system prompt is made of named sections, and [one of them](https://github.com/earendil-works/pi/blob/6549fef836a13f6e9e8a073761c809616e5dd19a/apps/roam/plugins/environments/worker.ts), `machine`, says where the tools run. When that section changes, Pi Durable doesn't edit the system prompt at the start. Instead, it [adds a new message](https://github.com/earendil-works/pi/blob/6549fef836a13f6e9e8a073761c809616e5dd19a/packages/durable/src/harness/prompt.ts) at the end of the conversation with only the sections that changed. This is the one GPT-5.6 Luna got when I moved another agent to `/home/pi` on `build-box`:
+
+```text
+role: developer
+
+Removed system prompt section "skills".
+
+Updated system prompt section "machine":
+
+<machine>
+Tools run on build-box, in /home/pi.
+</machine>
+```
+
+This does the same job as the `<system-reminder>` blocks Claude Code puts in user messages, except it isn't part of a user message. It has the `developer` role for GPT models, which is what OpenAI calls system messages now, and `system` for Claude. Because everything before it stays the same, a move doesn't throw away the [prompt cache](/blog/2026/12/08/prompt-caching-part-1). That works for models that accept system messages in the middle of a conversation, which the recent Claude and GPT models do. For others, like Gemini, Pi Durable updates the system prompt at the start instead, and everything after the changed section has to be cached again.
+
+I could see this in the token counts as well. The last request before the move read 4,557 tokens from the cache and had 95 new ones. The first one after the move read 4,649 from the cache and had 143 new ones, so the cache was still being used.
+
+What I hadn't expected was the first line, about skills. In my case, `dev-box` has two skills installed, so the agent had those two before the move and none after it. Skills are files too, and Roam [only offers the ones](https://github.com/earendil-works/pi/blob/6549fef836a13f6e9e8a073761c809616e5dd19a/apps/roam/plugins/prompt/README.md) that are on the machine the agent is working on. My two are in `~/.agents/skills` on `dev-box`, and `build-box` doesn't have any. Skills in the `.agents/skills` or `.pi/skills` of the folder it works in count as well.
+
+When I moved an agent back to `dev-box`, the skills came back the same way, with another message at the end that had the whole list again (the name, description and path of each skill, not the skill files themselves). The earlier messages stay as they were, so the model sees the skills being removed and then added again, and has to go by the latest one.
+
+## What about its subagents?
+
+Pi leaves out subagents on purpose, and [its README](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/README.md) says it "skips features like sub-agents and plan mode" (you can build or install them yourself). Roam includes them as [one of its built-in plugins](https://github.com/earendil-works/pi/tree/6549fef836a13f6e9e8a073761c809616e5dd19a/apps/roam/plugins/subagents). The main agent starts them from code mode, and each subagent is another conversation in the same session, with its own model, tools and optional location. That conversation stays on the Roam server too, so moving a subagent only changes where its commands run and which files it works with, just like with the main agent.
+
+Because a subagent can have its own location, one session can work on `dev-box` and `build-box` at the same time. To see what happens when the main agent moves, I started two subagents on `dev-box`: `pinned`, with `dev-box` set as its own location, and `follower`, without a location of its own. The main agent then moved to `build-box` and asked both which machine they were on:
+
+| Who | Before | After the main agent moved |
+| --- | --- | --- |
+| main | `dev-box` | `build-box` |
+| `follower` | `dev-box` | `build-box` |
+| `pinned` | `dev-box` | `dev-box` |
+
+A subagent follows the main agent unless it has its own location. That is handy if you want all of the work to move to a bigger machine. If a subagent has to stay where it is, though, you should give it a location when you start it, even if that is the same machine the main agent is already on.
+
+The main agent can also stay on `dev-box` and move a single subagent to `build-box`, changing its model at the same time. I tried this on a subagent called `mover`, again in the middle of a command:
+
+```ts
+await tools.pi__subagents__tools__update({
+  name: "mover",
+  location: { machine: buildBox, folder: "/srv/app" },
+  model: { provider, model: otherModel, thinking: "off" },
+});
+```
+
+Just like with the main agent, the running command finished on `dev-box`. After that, `mover` carried on with the new model and ran its next command on `build-box`. It kept its whole conversation because the model is just another setting that Roam looks up before each request, like the location. Changing the model does cost you the prompt cache though. The new model's first request read nothing from the cache, as each model has its own.
+
+# The whole session
+
+The last of the three is a session, which moves between projects. You might want to move one because you started the session in the wrong project, or because what looked like a bug in your web shop turned out to be a problem with the servers.
+
+I made two projects, `webshop` with its folder on `dev-box` and `infra` with its folder on `build-box`, each with its own instructions. You can move a session from its settings. Before it moves, Roam tells you if the session will lose access to anything from the old project. There is also an option, on by default, to work in the new project's folder. I turned that off to see what the move does by itself, and moved a session from `webshop` to `infra` while its agent was running a command:
+
+| | Before | After the session moved |
+| --- | --- | --- |
+| Project instructions | "You are in webshop." | "You are in infra." |
+| Conversation | the messages so far | the same, and carrying on |
+| Where commands run | `dev-box` | `dev-box` |
+
+The command wasn't interrupted this time either, and the agent had the new instructions from its next request to the model.
+
+So the agent was in `infra`, but still running its commands on `dev-box`, even though the folder of `infra` is on `build-box`. The project and the location are separate settings, and I had only changed one of them. When I moved it back to `webshop` and then to `infra` again with the option left on, the next command ran on `build-box`.
+
+A session gets its instructions, model sign-ins and machines from its project and from Global, so moving it to another project changes what it has. It can also lose something that way. If it was using a model sign-in or an SSH host that was only in the old project, [it can't use that anymore](https://github.com/earendil-works/pi/blob/6549fef836a13f6e9e8a073761c809616e5dd19a/apps/roam/docs/target-api.md#moving-a-workspace).
+
+# What comes along, and what doesn't
+
+Here is what each of these moves changed:
+
+| What moves | What changes | What comes along or carries on |
+| --- | --- | --- |
+| You | The browser you are looking from | The agent keeps working without you |
+| The main agent | The machine and folder it works in, and the skills it finds there | The conversation, and the subagents that don't have their own location |
+| A subagent | The same, but only for that one | Its conversation |
+| A session | The project, with its instructions, sign-ins and machines | All of its conversations, and the location (unless you let the UI switch it) |
+
+And then there is what stayed where it was the whole time:
+
+- **Your files.** Nothing is copied when an agent moves. It works with whatever files are already on the other machine. If you want an agent to build your branch on another machine, you have to get the branch there first, with a `git push` for example. The same goes for skills, so keep them in the repo or copy them to the other machine if the agent needs them there.
+- **The agents themselves.** They live in the session's worker on the Roam server, wherever their commands run. So the server is what you have to keep running, even if all of the work is on another machine.
+- **The Roam server.** There is a `pi-roam restore` command that makes a new Pi from a backup, on another computer if you like. But the [backup plugin's docs](https://github.com/earendil-works/pi/blob/6549fef836a13f6e9e8a073761c809616e5dd19a/apps/roam/plugins/backup/README.md) say that turning on backups is "coming soon", so your Pi stays where you installed it for now.
+
+# So what does Roam mean?
+
+I still don't know why Earendil named it that, and it might just be about reaching your server from anywhere. After trying all of this though, I think the name fits for more than that. The files, the agents and the server all stayed where they were, and what changed was how they are connected. In Pi, the terminal you are in, the folder, the agent and the session all go together. Roam takes them apart, and then lets you change how they are connected while the work is going on.
+
+Roam isn't the only tool going in this direction. Apart from Remote Control, Claude Code can also pull a session from the cloud into your terminal, though [its docs say](https://code.claude.com/docs/en/claude-code-on-the-web) that from the CLI this only goes one way, and you can't push a session you already have in your terminal to the cloud. What I couldn't find in its docs is a way to move an agent to another machine in the middle of its work and back again. In Roam the location is just a setting, and changing it doesn't need a new session or a new agent.
+
+Whether being able to move all of this matters to you depends on how you work. If everything you do is in one folder on one computer, there isn't much for you to roam to, and Pi in the terminal is a lot simpler. But if you have a build machine, or a home server, or you often leave an agent running and walk away from your desk, it is nice that the agent and the conversation don't have to start over when your browser, the machine or the project changes.
